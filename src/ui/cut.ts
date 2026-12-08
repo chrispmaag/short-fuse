@@ -40,7 +40,6 @@ export function buildCutIntent(view: PlayerView, ui: UiState): Intent | null {
   const intent: Intent = { type: 'dualCut', targets: ui.targets.map((t) => ({ ...t })), value: ui.value };
   if (ui.detector) intent.detector = ui.detector;
   if (ui.probe && ui.value2 !== null) intent.value2 = ui.value2;
-  // With two values the matched one is unknown in advance: let the engine pick my wire.
-  else if (ui.own) intent.own = { ...ui.own };
+  // No `own`: on a hit the engine asks me which matching wire to reveal (R-reveal-choice).
   return intent;
 }

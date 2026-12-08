@@ -126,7 +126,7 @@ function wireClickable(view: PlayerView, ui: UiState, ref: WireRef, slot: SlotVi
   if (ui.busy || view.phase === 'over') return false;
   const mine = ref.player === view.me;
   const p = view.pending;
-  if (p) return p.kind === 'swapGive' && p.chooser === view.me && mine && p.options.some((o) => sameRef(o, ref));
+  if (p) return (p.kind === 'swapGive' || p.kind === 'ownCut') && p.chooser === view.me && mine && p.options.some((o) => sameRef(o, ref));
   if (ui.equip && view.phase === 'play') {
     if (!mine) return false;
     const at = (o: { stand: number; slot: number }) => o.stand === ref.stand && o.slot === ref.slot;
@@ -147,8 +147,7 @@ function wireClickable(view: PlayerView, ui: UiState, ref: WireRef, slot: SlotVi
   if (cut) return false;
   if (canPlaceSetupToken(view)) return mine && color === 'blue';
   if (!isMyPlayTurn(view)) return false;
-  if (!mine) return true;
-  return ui.targets.length > 0 && (color === 'blue' || color === 'yellow');
+  return !mine;
 }
 
 function renderSeat(view: PlayerView, p: PlayerId, pos: 'top' | 'bottom', ui: UiState, handlers: TableHandlers, last: Set<string>): HTMLElement {
@@ -181,7 +180,7 @@ function renderSeat(view: PlayerView, p: PlayerId, pos: 'top' | 'bottom', ui: Ui
       const clickable = wireClickable(view, ui, ref, slot, wire?.color);
       const give = ui.equip?.give;
       const selected = mine
-        ? (!!ui.own && ui.own.stand === s && ui.own.slot === i) || (!!give && give.stand === s && give.slot === i)
+        ? !!give && give.stand === s && give.slot === i
         : ui.targets.some((t) => sameRef(t, ref));
       const tile = renderWireTile({
         ref,
@@ -296,12 +295,16 @@ function controlHint(view: PlayerView, ui: UiState): string {
   const mate = seatName(view, teammateOf(view));
   if (view.phase === 'over') return '';
   if (view.pending) {
+    const chooser = seatName(view, view.pending.chooser);
+    if (view.pending.kind === 'ownCut') {
+      return view.pending.chooser === view.me ? '' : `${chooser} is choosing which wire to reveal…`;
+    }
     if (view.pending.chooser === view.me) {
       return view.pending.kind === 'swapGive'
         ? 'Your teammate wants to swap: pick one of your uncut wires to give.'
         : 'Your teammate scanned your wires: make your choice.';
     }
-    return `Waiting for ${seatName(view, view.pending.chooser)} to choose…`;
+    return `Waiting for ${chooser} to choose…`;
   }
   if (view.phase === 'setup') {
     return view.current === view.me
@@ -321,7 +324,7 @@ function controlHint(view: PlayerView, ui: UiState): string {
     const left = targetsNeeded(ui.detector) - ui.targets.length;
     return `Pick ${left} more wire${left === 1 ? '' : 's'}.`;
   }
-  if (ui.value === null) return 'Name a value you hold (or click your own matching wire).';
+  if (ui.value === null) return 'Name a value you hold.';
   if (ui.probe && ui.value2 === null) return 'Either-Or Probe: name a second value.';
   return 'Ready. Confirm the cut.';
 }
@@ -431,12 +434,11 @@ function renderPicker(view: PlayerView, ui: UiState, handlers: TableHandlers): H
   const targets = ui.targets.map(posLabel).join(' + ');
   const named = ui.value === null ? '' : ui.probe && ui.value2 !== null ? `${valueLabel(ui.value)} or ${valueLabel(ui.value2)}` : valueLabel(ui.value);
   const confirmText = ui.value === null ? 'Cut' : ui.detector ? `${DETECTOR_LABEL[ui.detector]} ${targets} for ${named}` : `Cut ${targets} as ${named}`;
-  const ownWire = ui.own && !ui.probe ? view.seats[view.me]?.stands[ui.own.stand]?.[ui.own.slot]?.wire : null;
 
   return h(
     'div',
     { class: 'picker', testid: 'value-picker' },
-    h('p', { class: 'picker-title', id: 'picker-title' }, 'Name a value', ownWire ? h('span', { class: 'muted', text: ` · using your ${posLabel(ui.own!)} (${wireText(ownWire)})` }) : null),
+    h('p', { class: 'picker-title', id: 'picker-title', text: 'Name a value' }),
     h(
       'div',
       { class: 'picker-values', role: 'group', 'aria-labelledby': 'picker-title' },

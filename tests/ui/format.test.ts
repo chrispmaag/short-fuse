@@ -10,7 +10,7 @@ describe('log sentences', () => {
     expect(lines[0]).toBe('You placed an info token on your wire A3: it is a 2.');
     expect(lines[1]).toBe('Bob placed an info token on their wire A1: it is a 1.');
     expect(lines[2]).toBe("You named 2 on Bob's wire B2: wrong. Detonator 1/2. Info token: B2 is a 3.");
-    expect(lines[3]).toBe('Bob named 4 on your wire B2: correct! Two 4s cut.');
+    expect(lines[3]).toBe("Bob named 4 on your wire B2: correct! Two 4s cut, revealing Bob's B5.");
   });
 
   it('uses names from the other seat', () => {
@@ -26,7 +26,7 @@ describe('log sentences', () => {
         targets: [{ player: 1, stand: 0, slot: 1 }, { player: 1, stand: 1, slot: 2 }],
         cutTarget: { player: 1, stand: 1, slot: 2 }, cutOwn: { player: 0, stand: 0, slot: 3 },
       }),
-    ).toBe("You used the Dual Scanner on Bob's wires A2 and B3, naming yellow: correct on B3! Two yellow wires cut.");
+    ).toBe("You used the Dual Scanner on Bob's wires A2 and B3, naming yellow: correct on B3! Two yellow wires cut, revealing your A4.");
     expect(logSentence(v, { type: 'dualCut', turn: 4, player: 0, value: 3, success: false, red: true, mistakes: 1, targets: [{ player: 1, stand: 1, slot: 3 }] })).toContain('RED');
     expect(logSentence(v, { type: 'soloCut', turn: 4, player: 1, value: 4, wires: [{ player: 1, stand: 0, slot: 0 }, { player: 1, stand: 0, slot: 1 }] })).toBe('Bob solo-cut both 4s.');
     expect(logSentence(v, { type: 'revealReds', turn: 4, player: 0, wires: [{ player: 0, stand: 0, slot: 0 }] })).toBe('You revealed 1 red wire.');

@@ -472,9 +472,7 @@ function dualCut(state: GameState, player: PlayerId, action: Extract<Action, { t
     const r = own && typeof own === 'object' ? { player, stand: own.stand, slot: own.slot } : null;
     const w = wireAt(state, r);
     if (!r || !w) return fail('BAD_REF', 'No such wire in your hand.');
-    if (isCut(state, r)) return fail('ALREADY_CUT', 'That wire of yours is already cut.');
-    const wv = wireValue(w);
-    if (wv !== value && wv !== value2) return fail('BAD_REF', 'That wire of yours does not have a named value.');
+    // R-reveal-choice: an `own` that is cut or not of the matched value is ignored (see settleMatch).
     ownRef = { stand: r.stand, slot: r.slot };
   }
 
@@ -492,9 +490,7 @@ function dualCut(state: GameState, player: PlayerId, action: Extract<Action, { t
   const matches = targets.filter((t) => valueOf(t) === value || (value2 !== undefined && valueOf(t) === value2));
 
   if (matches.length === 1) {
-    const m = matches[0];
-    succeed(s, entry, m, ownWireFor(s, player, valueOf(m) as CutValue, ownRef));
-    return { ok: true, state: endOfAction(s) };
+    return { ok: true, state: settleMatch(s, entry, matches[0], player, ownRef) };
   }
   if (matches.length >= 2) {
     entry.success = true;
@@ -548,26 +544,33 @@ function dualCut(state: GameState, player: PlayerId, action: Extract<Action, { t
   return { ok: true, state: infoChoice() };
 }
 
-/** The actor's wire to cut for a match of value v: their named `own` if it has that value, else the leftmost. */
-function ownWireFor(s: GameState, player: PlayerId, v: CutValue, own: OwnRef | undefined): WireRef {
-  if (own) {
-    const r = { player, stand: own.stand, slot: own.slot };
-    const w = wireAt(s, r);
-    if (w && !isCut(s, r) && wireValue(w) === v) return r;
-  }
-  return uncutOfValue(s, player, v)[0];
-}
-
 function cutWire(s: GameState, r: WireRef): void {
   s.players[r.player].stands[r.stand].cut[r.slot] = true;
 }
 
-function succeed(s: GameState, entry: DualCutEntry, target: WireRef, own: WireRef): void {
+/**
+ * R-reveal-choice (ruling 20): the target wire matched value M. Cut it, then the
+ * actor's wire of value M: their named `own` if it is one of their uncut M wires,
+ * else the only one, else ask the actor (pending ownCut). Ends the action unless
+ * a choice is pending. Mutates and returns `s`.
+ */
+function settleMatch(s: GameState, entry: DualCutEntry, target: WireRef, actor: PlayerId, own: OwnRef | undefined): GameState {
+  const m = wireValue(wireAt(s, target)!) as CutValue;
   cutWire(s, target);
-  cutWire(s, own);
   entry.success = true;
   entry.cutTarget = copyRef(target);
-  entry.cutOwn = copyRef(own);
+  const options = uncutOfValue(s, actor, m);
+  const named = own ? options.find((r) => r.stand === own.stand && r.slot === own.slot) : undefined;
+  const pick = named ?? (options.length === 1 ? options[0] : undefined);
+  if (pick || options.length === 0) {
+    if (pick) {
+      cutWire(s, pick);
+      entry.cutOwn = copyRef(pick);
+    }
+    return endOfAction(s);
+  }
+  s.pending = { kind: 'ownCut', chooser: actor, actor, options: options.map(copyRef), value: m };
+  return s;
 }
 
 /** Puts an info token showing the wire's true value on `r` (never red). */
@@ -599,8 +602,12 @@ function resolveChoice(s: GameState, option: number): void {
   // The dualCut entry was logged when the cut was made; fill in the outcome.
   const entry = lastEntry(s, 'dualCut');
   if (p.kind === 'scannerCut') {
-    const v = wireValue(wireAt(s, chosen)!) as CutValue;
-    succeed(s, entry, chosen, ownWireFor(s, p.actor, v, p.own));
+    settleMatch(s, entry, chosen, p.actor, p.own);
+    return;
+  }
+  if (p.kind === 'ownCut') {
+    cutWire(s, chosen);
+    entry.cutOwn = copyRef(chosen);
   } else {
     entry.info = placeInfo(s, chosen);
   }

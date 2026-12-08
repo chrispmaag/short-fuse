@@ -71,6 +71,39 @@ test('equipment row and last-turn outline, then a full Hard game with equipment'
   expect(errors).toEqual([]);
 });
 
+test('after a hit I choose which of my matching wires to reveal', async ({ page }) => {
+  await lobby(page, '&seed=2718', 'Eve', 'training');
+  await page.getByTestId('play-ai').click();
+
+  // Play (AI-suggested moves, real clicks, no `own`) until the reveal prompt appears for me.
+  let chosen: { stand: number; slot: number } | null = null;
+  for (let i = 0; i < 300 && !chosen; i++) {
+    const v = (await viewOf(page))!;
+    if (v.phase === 'over') break;
+    if (v.pending?.kind === 'ownCut' && v.pending.chooser === v.me) {
+      expect(v.pending.options.length).toBeGreaterThan(1);
+      await expect(page.getByTestId('pending-dialog')).toHaveAttribute('data-kind', 'ownCut');
+      // Pick the LAST option by clicking the wire itself (not the default leftmost).
+      const pick = v.pending.options[v.pending.options.length - 1];
+      await page.getByTestId(`wire-${v.me}-${pick.stand}-${pick.slot}`).click();
+      chosen = { stand: pick.stand, slot: pick.slot };
+      break;
+    }
+    const mine = v.pending ? v.pending.chooser === v.me : v.current === v.me;
+    if (!mine) { await page.waitForTimeout(100); continue; }
+    const intent = await suggest(page);
+    if (intent?.type === 'dualCut') delete intent.own;
+    await playByClicks(page, intent!);
+    await page.waitForTimeout(150);
+  }
+  expect(chosen, 'a reveal prompt appeared during the game').not.toBeNull();
+  await expect.poll(async () => (await viewOf(page))?.pending?.kind ?? null).not.toBe('ownCut');
+  const v = (await viewOf(page))!;
+  const hit = [...v.log].reverse().find((e) => e.type === 'dualCut' && e.player === v.me && e.success);
+  expect(hit && hit.type === 'dualCut' ? hit.cutOwn : null).toEqual({ player: v.me, ...chosen! });
+  expect(v.seats[v.me].stands[chosen!.stand][chosen!.slot].cut).toBe(true);
+});
+
 test('vs AI teammate: Training game, then Play again rotates the captain', async ({ page }) => {
   await lobby(page, '&seed=7', 'Bo', 'training');
   await page.getByTestId('play-ai').click();

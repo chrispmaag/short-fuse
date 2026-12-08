@@ -1,4 +1,4 @@
-import { wireValue, type CutValue, type GameSession, type Intent, type PlayerId, type PlayerView, type TableSeat } from '../engine/types';
+import type { GameSession, Intent, PlayerId, PlayerView, TableSeat } from '../engine/types';
 import { buildCutIntent, pickerValues } from './cut';
 import { equipUsable, rechargeableSeats } from './equipment';
 import { mountChat } from './chat';
@@ -119,10 +119,10 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
       const mine = ref.player === view.me;
       const own = { stand: ref.stand, slot: ref.slot };
 
-      // Wire Swap prompt addressed to me: clicking an offered wire answers it.
+      // Wire Swap / reveal-choice prompt addressed to me: clicking an offered wire answers it.
       const p = view.pending;
       if (p) {
-        if (p.kind === 'swapGive' && p.chooser === view.me) {
+        if ((p.kind === 'swapGive' || p.kind === 'ownCut') && p.chooser === view.me) {
           const idx = p.options.findIndex((o) => sameRef(o, ref));
           if (idx >= 0) void act({ type: 'choose', option: idx });
         }
@@ -165,15 +165,6 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
         if (ui.targets.length === 0) {
           ui.value = null;
           ui.value2 = null;
-          ui.own = null;
-        }
-      } else if (ui.targets.length > 0 && slot.wire && slot.wire.color !== 'red') {
-        const v = wireValue(slot.wire) as CutValue;
-        if (ui.own && ui.own.stand === ref.stand && ui.own.slot === ref.slot) ui.own = null;
-        else if (pickerValues(view, ui).includes(v)) {
-          ui.own = own;
-          ui.value = v;
-          if (ui.value2 === v) ui.value2 = null;
         }
       }
       render();
@@ -192,10 +183,7 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
       }
       ui.equip = null;
       const allowed = pickerValues(view, ui);
-      if (ui.value !== null && !allowed.includes(ui.value)) {
-        ui.value = null;
-        ui.own = null;
-      }
+      if (ui.value !== null && !allowed.includes(ui.value)) ui.value = null;
       if (ui.value2 !== null && !allowed.includes(ui.value2)) ui.value2 = null;
       render();
     },
@@ -208,10 +196,6 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
     pickValue(v) {
       ui.value = v;
       if (ui.value2 === v) ui.value2 = null;
-      if (ui.own && latest) {
-        const w = latest.seats[latest.me]?.stands[ui.own.stand]?.[ui.own.slot]?.wire;
-        if (!w || wireValue(w) !== v) ui.own = null;
-      }
       render();
     },
     pickValue2(v) {
@@ -323,7 +307,6 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
       const held = heldValues(view);
       if (ui.value !== null && !held.includes(ui.value)) ui.value = null;
       if (!ui.probe || (ui.value2 !== null && !held.includes(ui.value2))) ui.value2 = null;
-      if (ui.own && view.seats[view.me]?.stands[ui.own.stand]?.[ui.own.slot]?.cut) ui.own = null;
     }
     if (ui.equip && !equipUsable(view, ui.equip.id)) ui.equip = null;
 

@@ -137,8 +137,8 @@ describe('table rendering', () => {
     expect(values).toEqual(['cut-value-1', 'cut-value-2', 'cut-value-3', 'cut-value-4', 'cut-value-yellow']);
     expect((q(root, 'confirm-cut') as HTMLButtonElement).disabled).toBe(true);
     expect(q(root, 'cancel-cut')).not.toBeNull();
-    // Own blue/yellow wires become clickable (shortcut to pick the value); reds never.
-    expect((q(root, 'wire-0-0-3') as HTMLButtonElement).disabled).toBe(false);
+    // My own wires stay disabled: which one to reveal is asked after a hit (ownCut).
+    expect((q(root, 'wire-0-0-3') as HTMLButtonElement).disabled).toBe(true);
     render(makeView(), { targets: [{ player: 1, stand: 0, slot: 2 }], value: 3 });
     expect((q(root, 'confirm-cut') as HTMLButtonElement).disabled).toBe(false);
     expect(q(root, 'confirm-cut')!.textContent).toBe('Cut A3 as 3');
@@ -265,7 +265,7 @@ describe('table rendering', () => {
   it('action log in plain English, newest first', () => {
     renderLog(root, makeView());
     const items = all('[data-testid="action-log"] li').map((li) => li.textContent);
-    expect(items[0]).toBe('Bob named 4 on your wire B2: correct! Two 4s cut.');
+    expect(items[0]).toBe("Bob named 4 on your wire B2: correct! Two 4s cut, revealing Bob's B5.");
     expect(items).toHaveLength(4);
   });
 });

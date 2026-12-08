@@ -238,6 +238,22 @@ export function act(state: GameState, action: Action): GameState {
   return r.state;
 }
 
+/**
+ * R-reveal-choice: apply a dual cut (or a `choose`) and, if it opens an `ownCut`
+ * prompt, answer it as the actor by revealing `pick` (default: the first option,
+ * i.e. the leftmost candidate).
+ */
+export function cutThen(state: GameState, action: Action, pick?: { stand: number; slot: number }): GameState {
+  let s = act(state, action);
+  if (s.pending?.kind === 'ownCut') {
+    const opts = s.pending.options;
+    const i = pick ? opts.findIndex((o) => o.stand === pick.stand && o.slot === pick.slot) : 0;
+    if (i < 0) throw new Error(`own wire ${JSON.stringify(pick)} is not among the ownCut options`);
+    s = act(s, { type: 'choose', player: s.pending.chooser, option: i });
+  }
+  return s;
+}
+
 /** Assert an action is rejected with `code` (or one of `code`), with a message, leaving the input untouched. */
 export function expectError(state: GameState, action: Action, code: RuleErrorCode | RuleErrorCode[]): void {
   const before = JSON.stringify(state);

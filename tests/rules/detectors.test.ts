@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { EQUIPMENT } from '../../src/engine/types';
 import type { GameState, LogEntry } from '../../src/engine/types';
-import { act, buildState, choose, cutCount, detect, expectError, isCut, ref, useEq } from './helpers';
+import { act, buildState, choose, cutCount, cutThen, detect, expectError, isCut, ref, useEq } from './helpers';
 import type { Fixture } from './helpers';
 
 /** P0 (captain, to act): s0 [2 5 5]  s1 [y3 8 r9]  — holds 2, 5, 8, yellow. */
@@ -31,7 +31,7 @@ describe('R-eq-tripleScanner', () => {
   const T3 = [ref(1, 0, 0), ref(1, 0, 1), ref(1, 0, 2)];
 
   it('R-eq-tripleScanner one match: that wire and the actor\'s wire are cut; the card (not the Dual Scanner) is spent', () => {
-    const s = act(det([['1', '5', '7'], ['8', '10']]), detect(0, T3, 5, { detector: 'triple' }));
+    const s = cutThen(det([['1', '5', '7'], ['8', '10']]), detect(0, T3, 5, { detector: 'triple' }));
     expect(isCut(s, ref(1, 0, 1))).toBe(true);
     expect(isCut(s, ref(0, 0, 1))).toBe(true);
     expect(cutCount(s) - cutCount(det([['1', '5', '7'], ['8', '10']]))).toBe(2);
@@ -48,7 +48,7 @@ describe('R-eq-tripleScanner', () => {
     expect(sorted(s.pending!.options)).toEqual(sorted([ref(1, 0, 0), ref(1, 0, 1)]));
     expect(cutCount(s)).toBe(cutCount(before));
     const i = s.pending!.options.findIndex((o) => o.slot === 1);
-    const done = act(s, choose(1, i));
+    const done = cutThen(s, choose(1, i));
     expect(isCut(done, ref(1, 0, 1))).toBe(true);
     expect(isCut(done, ref(1, 0, 0))).toBe(false);
     expect(isCut(done, ref(0, 0, 1))).toBe(true);
@@ -243,7 +243,7 @@ describe('R-eq-eitherOrProbe', () => {
   });
 
   it('R-eq-eitherOrProbe with the Stand Sweep', () => {
-    const s = act(det(P1), detect(0, [ref(1, 0, 0), ref(1, 0, 1), ref(1, 0, 2)], 2, { detector: 'sweep', value2: 5 }));
+    const s = cutThen(det(P1), detect(0, [ref(1, 0, 0), ref(1, 0, 1), ref(1, 0, 2)], 2, { detector: 'sweep', value2: 5 }));
     expect(isCut(s, ref(1, 0, 1))).toBe(true);
     expect(isCut(s, ref(0, 0, 1))).toBe(true);
     expect(used(s, 'standSweep')).toBe(true);

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { legalIntents } from '../../src/engine/game';
 import type { GameState, LogEntry, PlayerId } from '../../src/engine/types';
 import { standsFor } from '../../src/engine/types';
-import { act, buildState, cutCount, dual, expectError, isCut, ref } from './helpers';
+import { act, buildState, cutCount, cutThen, dual, expectError, isCut, ref } from './helpers';
 
 /**
  * 2p table, captain 0 to act.
@@ -35,8 +35,8 @@ function tableN(n: number, mistakes: number): GameState {
 }
 
 describe('R-dual matching cut', () => {
-  it('R-dual right guess: the target and the actor\'s leftmost matching wire are cut', () => {
-    const s = act(table(), dual(0, [ref(1, 0, 1)], 5));
+  it('R-dual right guess: the target and the actor\'s revealed matching wire are cut', () => {
+    const s = cutThen(table(), dual(0, [ref(1, 0, 1)], 5)); // reveals option 0 = (0,0,1)
     expect(isCut(s, ref(1, 0, 1))).toBe(true);
     expect(isCut(s, ref(0, 0, 1))).toBe(true);
     expect(isCut(s, ref(0, 0, 2))).toBe(false);
@@ -64,7 +64,7 @@ describe('R-dual matching cut', () => {
     expect(isCut(s, ref(0, 1, 1))).toBe(true);
   });
 
-  it('R-dual default own wire is the leftmost uncut match, first stand first', () => {
+  it('R-reveal-choice a single uncut match (on the second stand) is cut automatically', () => {
     const s0 = buildState({
       stands: [
         [['2', '5*', '6'], ['5', '9']],
@@ -83,7 +83,7 @@ describe('R-dual matching cut', () => {
   });
 
   it('R-dual success is logged with the target and the own wire cut', () => {
-    const s = act(table(), dual(0, [ref(1, 0, 1)], 5));
+    const s = cutThen(table(), dual(0, [ref(1, 0, 1)], 5));
     const e = lastOf(s, 'dualCut');
     expect(e.player).toBe(0);
     expect(e.success).toBe(true);
@@ -225,11 +225,10 @@ describe('R-dual legality', () => {
     expectError(s, dual(0, [ref(2, 0, 0)], 5), 'BAD_REF');
   });
 
-  it('R-dual `own` must be an uncut wire of the named value', () => {
-    expectError(table(), dual(0, [ref(1, 0, 1)], 5, { stand: 0, slot: 0 }), 'BAD_REF');
-    expectError(table(), dual(0, [ref(1, 0, 1)], 5, { stand: 3, slot: 0 }), 'BAD_REF');
-    const s = buildState({ stands: [[['2', '5*', '5'], ['8']], [['1', '5'], ['7']]] });
-    expectError(s, dual(0, [ref(1, 0, 1)], 5, { stand: 0, slot: 1 }), 'ALREADY_CUT');
+  it('R-reveal-choice an `own` wire of another value is ignored (the reveal prompt appears)', () => {
+    const s = act(table(), dual(0, [ref(1, 0, 1)], 5, { stand: 0, slot: 0 }));
+    expect(isCut(s, ref(0, 0, 0))).toBe(false);
+    expect(s.pending?.kind).toBe('ownCut');
   });
 
   it('R-turn only the current player may dual cut (NOT_YOUR_TURN)', () => {

@@ -118,9 +118,13 @@ describe('R-dual (single target)', () => {
     expect(code(act(s, { type: 'dualCut', player: 0, targets: [ref(1, 0, 0)], value: 5, own: { stand: 0, slot: 0 } }))).toBe(
       'VALUE_NOT_IN_HAND',
     );
+    // Ruling 20: an `own` of another value, or already cut, is ignored (my only uncut 2 is cut).
     const t = makeState({ hands: [[[2, 3], [2]], [[2], [5]]], cut: [[0, 1, 0]] });
-    expect(code(act(t, { type: 'dualCut', player: 0, targets: [ref(1, 0, 0)], value: 2, own: { stand: 0, slot: 1 } }))).toBe('BAD_REF');
-    expect(code(act(t, { type: 'dualCut', player: 0, targets: [ref(1, 0, 0)], value: 2, own: { stand: 1, slot: 0 } }))).toBe('ALREADY_CUT');
+    for (const own of [{ stand: 0, slot: 1 }, { stand: 1, slot: 0 }]) {
+      const a = ok(act(t, { type: 'dualCut', player: 0, targets: [ref(1, 0, 0)], value: 2, own }));
+      expect(a.players[0].stands[0].cut).toEqual([true, false]);
+      expect(a.pending).toBeNull();
+    }
     expect(code(act(t, { type: 'dualCut', player: 0, targets: [ref(1, 0, 0)], value: 2, own: { stand: 4, slot: 0 } }))).toBe('BAD_REF');
   });
 

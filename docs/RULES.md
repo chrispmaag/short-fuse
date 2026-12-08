@@ -84,7 +84,7 @@ All of a player's stands together make up their **hand**. A hand gets one openin
   - You may only name a value of a wire still uncut in your own hand: a blue number from 1 to `blueMax`, or `yellow`. You can never name `red`.
   - The target must be a teammate's wire (never your own) that is not yet cut.
 
-If you are **right**, the target wire is cut and so is one of your own wires of that value (you choose which if you hold several; by default, the leftmost one, first stand first). Both lie face up in place for everyone to see.
+If you are **right**, the target wire is cut and so is one of your own wires of that value. If you hold several, **you pick which one to turn face up** (R-reveal-choice). Both lie face up in place for everyone to see.
 
 If you are **wrong**:
   - target is **red**: the bomb explodes (the red wire ends up face up). The team loses.
@@ -92,7 +92,15 @@ If you are **wrong**:
 
 An active Shock Absorber (R-eq-shockAbsorber) softens a miss; detector cards and the Either-Or Probe extend the dual cut (R-detectors).
 
-**Engine:** action `dualCut { targets: [ref], value, own? }`. All targets must be on the same other seat. A value that is not a whole number 1..`blueMax` or `'yellow'` is `BAD_VALUE`. A value you don't hold uncut is `VALUE_NOT_IN_HAND`. An `own` wire that is off the table or of another value is `BAD_REF`, and an already cut one is `ALREADY_CUT`.
+**Engine:** action `dualCut { targets: [ref], value, own? }`. All targets must be on the same other seat. A value that is not a whole number 1..`blueMax` or `'yellow'` is `BAD_VALUE`. A value you don't hold uncut is `VALUE_NOT_IN_HAND`. `own` lets you name your revealed wire in advance (R-reveal-choice).
+
+**R-reveal-choice Choosing which of your wires to reveal.** Which of your matching wires you turn face up is a hint to your teammates: its position tells them something about the wires around it. So on **every** successful dual cut (plain, with any detector, with the Either-Or Probe), once the matched value **M** is known (after the teammate's choice, if a detector found several matches), look at your uncut wires of value M:
+  - if you named one of them in advance, that one is cut;
+  - otherwise, if you hold exactly one, it is cut automatically;
+  - otherwise you choose, among them, which to reveal. The teammate's wire is already face up while you decide.
+When your wire is cut, the action is complete: then the win check and the turn pass (R-turn) happen. There is no "leftmost" default.
+
+**Engine:** `own` that is one of your uncut wires of value M skips the prompt; an `own` of any other value is ignored. Otherwise, with 2 or more candidates, `pending = ownCut` with `chooser = actor =` the active seat, `options` = those wires in stand/slot order and `value = M`; `choose` cuts the chosen wire and fills `cutOwn` in the log entry.
 
 **R-yellow Yellow wires.** Yellow wires are cut exactly like blue ones, by naming `yellow`, which matches any yellow wire. A wrong guess on a yellow wire gets a `yellow` info token. A solo cut of yellow (R-solo) needs every remaining yellow wire to be in your hand.
 
@@ -101,8 +109,8 @@ An active Shock Absorber (R-eq-shockAbsorber) softens a miss; detector cards and
 ### 3b. The Dual Scanner
 
 **R-scanner Dual Scanner.** Every hand has one Dual Scanner, usable once per game, as part of a dual cut on your own turn. Name a value and point at **two different uncut wires in the same teammate's hand** (they may be on different stands of that hand). The scanner is used up whatever happens.
-  - **Exactly one target matches:** that wire is cut, along with your own wire. This is a success even if the other target is red; nothing explodes.
-  - **Both match:** the teammate, without saying anything else, chooses which of the two targets is cut (R-pending). Your own wire is cut when they have chosen.
+  - **Exactly one target matches:** that wire is cut, along with one of your own wires of that value (R-reveal-choice). This is a success even if the other target is red; nothing explodes.
+  - **Both match:** the teammate, without saying anything else, chooses which of the two targets is cut (R-pending). Then one of your own wires is cut (R-reveal-choice).
   - **Neither matches:** one mistake goes on the detonator. If that reaches the limit, the team loses. Otherwise:
     - **both targets red:** the bomb explodes;
     - **exactly one target red:** no explosion. The info token goes automatically on the other (non-red) target, showing its true value. Everyone can therefore deduce which one was red;
@@ -112,9 +120,9 @@ The Dual Scanner is the simplest *detector*; R-detectors gives the general rule 
 
 **Engine:** `dualCut` with 2 targets (and `detector` omitted or `'scanner'`). Using it a second time is `SCANNER_USED`. `scannerUsed` is set on any use, success or failure. Two targets on different seats, or the same wire twice, is `BAD_TARGET`. The Recharge card (R-eq-recharge) can make a spent scanner usable again.
 
-**R-pending Pending choices.** Sometimes the game needs a teammate to decide: which of several matching wires is cut, which of several missed wires gets the info token (R-detectors), or which wire they hand over in a Wire Swap (R-eq-wireSwap). The game then waits for that teammate, even though it is not their turn. Until they choose, nothing else can happen: every other action and every equipment card, from anyone, is refused. Only the chooser may choose, and they pick one of the offered wires. Then the action finishes. After a cut the turn passes as usual (R-turn); after a Wire Swap it does not.
+**R-pending Pending choices.** Sometimes the game needs a teammate to decide: which of several matching wires is cut, which of several missed wires gets the info token (R-detectors), or which wire they hand over in a Wire Swap (R-eq-wireSwap). The game then waits for that teammate, even though it is not their turn. The active player can also be the one deciding, when they pick which of their own wires to reveal (R-reveal-choice). Until they choose, nothing else can happen: every other action and every equipment card, from anyone, is refused. Only the chooser may choose, and they pick one of the offered wires. Then the action finishes. After a cut the turn passes as usual (R-turn); after a Wire Swap it does not.
 
-**Engine:** `pending = { kind: 'scannerCut' | 'scannerInfo' | 'swapGive', chooser, actor, options, value, value2? }`, answered by `choose { option }`, where `option` indexes `options` (which may hold 2 or more wires). While a choice is pending, other actions get `PENDING_CHOICE`; a `choose` from anyone other than the chooser is `NOT_YOUR_TURN`; a `choose` with nothing pending is `NO_PENDING_CHOICE`; an option outside `options` is `BAD_REF`. For `scannerInfo`, the mistake (if any) has already been counted when the choice opens.
+**Engine:** `pending = { kind: 'scannerCut' | 'scannerInfo' | 'swapGive' | 'ownCut', chooser, actor, options, value, value2? }`, answered by `choose { option }`, where `option` indexes `options` (which may hold 2 or more wires). While a choice is pending, other actions get `PENDING_CHOICE`; a `choose` from anyone other than the chooser is `NOT_YOUR_TURN`; a `choose` with nothing pending is `NO_PENDING_CHOICE`; an option outside `options` is `BAD_REF`. For `scannerInfo`, the mistake (if any) has already been counted when the choice opens.
 
 ### 3c. Solo cut
 
@@ -197,8 +205,8 @@ Targets are always different, uncut and in the same teammate's hand. The Either-
 
 | Matches | Shock Absorber | Result |
 |---|---|---|
-| exactly 1 | either | That wire is cut, together with one of your wires **of the matched value** (your choice, else the leftmost). |
-| 2 or more | either | The teammate chooses which matching wire is cut; then one of your wires of that wire's value is cut. |
+| exactly 1 | either | That wire is cut, together with one of your wires **of the matched value** (R-reveal-choice). |
+| 2 or more | either | The teammate chooses which matching wire is cut; then one of your wires of that wire's value is cut (R-reveal-choice). |
 | 0, single target | off | Red: the bomb explodes. Otherwise one mistake (limit check) and an info token on it. |
 | 0, several targets | off | One mistake; at the limit the team loses (detonator). Otherwise: all targets red → the bomb explodes; exactly one non-red target → it gets the info token; two or more → the teammate chooses which non-red target gets it. |
 | 0, any | on | No mistake, no explosion. Exactly one non-red target → it gets the info token; two or more → the teammate chooses among the non-red ones; all red → nothing happens and the red wires stay hidden. |
@@ -226,7 +234,7 @@ Targets are always different, uncut and in the same teammate's hand. The Either-
 
 You can **never** see a teammate's uncut wires or the set-aside wires while the game is running.
 
-**Engine:** `projectView(state, me)` returns a `PlayerView`. Other seats' uncut slots have `wire: null`. A view never contains the set-aside wires, `seed` or the RNG state. Two states that differ only in other players' hidden wires or the set-aside wires give identical views. A failed dual cut's log entry does not reveal which own wire the actor intended (`cutOwn` is present only on success). A Wire Swap reveals positions only: after it, the giver does not see the wire they gave away (it is now a teammate's uncut wire), and the log carries no colors or values for it.
+**Engine:** `projectView(state, me)` returns a `PlayerView`. Other seats' uncut slots have `wire: null`. A view never contains the set-aside wires, `seed` or the RNG state. Two states that differ only in other players' hidden wires or the set-aside wires give identical views. A failed dual cut's log entry does not reveal which own wire the actor intended (`cutOwn` is present only on success). While a player is choosing which of their wires to reveal (`ownCut`), every other seat sees the pending choice with `options: []`: they only learn that the player is choosing, not where the candidates are. A Wire Swap reveals positions only: after it, the giver does not see the wire they gave away (it is now a teammate's uncut wire), and the log carries no colors or values for it.
 
 **R-final Final reveal.** When the game is over, the view adds `final`: every seat's full stands and the set-aside wires. Before that, `final` is absent.
 
@@ -246,7 +254,7 @@ You can **never** see a teammate's uncut wires or the set-aside wires while the 
 | `NO_PENDING_CHOICE` | `choose` with nothing pending. |
 | `NOT_YOUR_TURN` | A turn action from someone other than the current player; a `choose` from someone other than the chooser; a your-turn or start-of-turn card used by someone other than the current player. |
 | `WRONG_PHASE` | `setupInfo` outside setup; a turn action or an equipment card during setup. |
-| `BAD_REF` | A wire reference outside the table (unknown seat, stand or slot); an `own` wire of a different value than the one named; a `choose` option that is not an index into `options`. |
+| `BAD_REF` | A wire reference outside the table (unknown seat, stand or slot); a `choose` option that is not an index into `options`. |
 | `ALREADY_CUT` | A target, or the chosen `own` wire, is already cut. |
 | `NOT_BLUE` | The opening info token points at a yellow or red wire. |
 | `BAD_TARGET` | A number of targets that does not fit the detector (1 plain, 2 scanner, 3 triple, a whole stand for a sweep); a target in your own hand; targets on different seats; the same wire twice. |
@@ -262,7 +270,7 @@ You can **never** see a teammate's uncut wires or the set-aside wires while the 
 
 **R-precedence Order of checks.** `GAME_OVER` first, then `UNKNOWN_PLAYER`, then pending-choice checks (`PENDING_CHOICE` for anything but `choose`; for `choose`: `NO_PENDING_CHOICE`, then `NOT_YOUR_TURN` for a non-chooser), then phase and turn checks (`WRONG_PHASE`, `NOT_YOUR_TURN`), then argument checks. For a dual cut the argument checks run in this order: value (`BAD_VALUE`), number of targets (`BAD_TARGET`), target addresses (`BAD_REF`), target ownership and distinctness (`BAD_TARGET`), `ALREADY_CUT`, `SCANNER_USED`, `VALUE_NOT_IN_HAND`, then the `own` wire.
 
-**R-legal Legal intents.** `legalIntents(state, player)` lists every legal intent for that player right now. Dual cuts are listed with a single target and without `own`, one per (held value, teammate's uncut wire) pair. Off-turn players get no turn actions (at most anytime equipment uses), unless they are the chooser of a pending choice, who gets exactly one `choose` per option. Every listed intent is accepted by `applyAction`.
+**R-legal Legal intents.** `legalIntents(state, player)` lists every legal intent for that player right now. Dual cuts are listed with a single target and without `own`, one per (held value, teammate's uncut wire) pair. Off-turn players get no turn actions (at most anytime equipment uses), unless they are the chooser of a pending choice, who gets exactly one `choose` per option (for `ownCut` the chooser is the active player). Every listed intent is accepted by `applyAction`.
 
 **R-purity Purity.** `applyAction(state, action)` never modifies `state` or anything inside it.
 
@@ -292,7 +300,7 @@ Short Fuse borrows the core mechanics of an existing cooperative tabletop game. 
 | A4 | Whether the Dual Scanner's two targets may be on different stands of the same hand. | Yes: a hand's stands count as one (R-stands, R-scanner). |
 | A5 | Dual Scanner, neither matches, both red. | The mistake is counted first: if it reaches the limit, the loss is by detonator; otherwise the bomb explodes (red). |
 | A6 | Whether the scanner is spent when the cut fails. | Yes, on any use (R-scanner). |
-| A7 | Which own wire is cut on a success when you hold several. | Your choice; by default the leftmost, first stand first (R-dual). |
+| A7 | Which own wire is cut on a success when you hold several. | Always your choice, made after the match is known; no default (R-reveal-choice). |
 | A8 | What a player does when every teammate's hand is empty. | Everything left is in their hand, so a solo cut or a reveal is always available; they keep taking turns (R-turn). |
 | A9 | Whether the scanner can be used while the chooser is not the current player. | The teammate answers off-turn; the game waits for them (R-pending). |
 | A10 | Hand Off to yourself. | Not allowed: it must go to a teammate with uncut wires (R-eq-handOff). |

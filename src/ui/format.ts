@@ -106,7 +106,8 @@ export function logSentence(view: PlayerView, e: LogEntry): string {
         : `${who(view, e.player)} named ${named}${probe} on ${refs(view, e.targets)}`;
       if (e.success) {
         const where = detector && e.cutTarget ? ` on ${posLabel(e.cutTarget)}` : '';
-        return `${head}: correct${where}! ${e.value2 !== undefined ? 'Two wires' : `Two ${plural(e.value)}`} cut.`;
+        const revealed = e.cutOwn ? `, revealing ${at(view, e.cutOwn)}` : '';
+        return `${head}: correct${where}! ${e.value2 !== undefined ? 'Two wires' : `Two ${plural(e.value)}`} cut${revealed}.`;
       }
       if (e.stabilized) {
         const info = e.info ? ` Info token: ${posLabel(e.info.at)} is ${e.info.value === 'yellow' ? 'yellow' : `a ${e.info.value}`}.` : '';
@@ -134,8 +135,13 @@ export function logSentence(view: PlayerView, e: LogEntry): string {
 export function turnText(view: PlayerView): string {
   if (view.phase === 'over') return outcomeTitle(view.outcome);
   if (view.pending) {
-    if (view.pending.chooser !== view.me) return `Waiting for ${seatName(view, view.pending.chooser)} to choose…`;
-    return view.pending.kind === 'swapGive' ? 'Your decision: pick a wire to swap' : 'Your decision: answer the scanner';
+    const kind = view.pending.kind;
+    if (view.pending.chooser !== view.me) {
+      const name = seatName(view, view.pending.chooser);
+      return kind === 'ownCut' ? `${name} is choosing which wire to reveal…` : `Waiting for ${name} to choose…`;
+    }
+    if (kind === 'ownCut') return 'Correct! Choose which wire to reveal';
+    return kind === 'swapGive' ? 'Your decision: pick a wire to swap' : 'Your decision: answer the scanner';
   }
   const mine = view.current === view.me;
   if (view.phase === 'setup') {

@@ -347,7 +347,9 @@ describe('R-detectors', () => {
     expect(code(dual(s, [ref(1, 0, 0)], 3, { value2: 3 }))).toBe('BAD_VALUE');
     expect(code(dual(s, [ref(1, 0, 0)], 3, { value2: 1 }))).toBe('VALUE_NOT_IN_HAND');
     expect(code(dual(det({ equipment: [] }), [ref(1, 0, 0)], 3, { value2: 5 }))).toBe('NO_SUCH_EQUIPMENT');
-    expect(code(dual(s, [ref(1, 0, 0)], 3, { value2: 5, own: { stand: 1, slot: 0 } }))).toBe('BAD_REF'); // own is a 9
+    // Ruling 20: an `own` that is not of the matched value is ignored, not refused.
+    expect(code(dual(s, [ref(1, 0, 0)], 3, { value2: 5, own: { stand: 1, slot: 0 } }))).toBe('OK'); // own is a 9
+    expect(code(dual(s, [ref(1, 0, 0)], 3, { own: { stand: 7, slot: 0 } }))).toBe('BAD_REF');
   });
 
   it('Triple Scanner, one match: cut it and my wire of that value; the card is spent, the Dual Scanner is not', () => {

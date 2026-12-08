@@ -11,6 +11,7 @@ import {
   detonatorLimit,
   type CutValue,
   type GameState,
+  type PendingChoice,
   type PlayerId,
   type PlayerView,
   type SeatView,
@@ -71,7 +72,7 @@ export function projectView(state: GameState, player: PlayerId): PlayerView {
     mistakes: state.mistakes,
     mistakeLimit: detonatorLimit(state.players.length),
     validated: validatedValues(state),
-    pending: state.pending ? clonePending(state.pending) : null,
+    pending: state.pending ? viewPending(state.pending, player) : null,
     outcome: state.outcome ? { ...state.outcome } : null,
     log: state.log.map(cloneLogEntry),
     equipment: equipmentOf(state).map((c) => ({ id: c.id, value: c.value, used: c.used, unlocked: isUnlocked(state, c) })),
@@ -85,4 +86,11 @@ export function projectView(state: GameState, player: PlayerId): PlayerView {
     };
   }
   return view;
+}
+
+/** Ruling 20: the positions offered in an ownCut are private to its chooser. */
+function viewPending(p: PendingChoice, me: PlayerId): PendingChoice {
+  const copy = clonePending(p);
+  if (copy.kind === 'ownCut' && copy.chooser !== me) copy.options = [];
+  return copy;
 }

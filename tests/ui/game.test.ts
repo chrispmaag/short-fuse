@@ -65,26 +65,11 @@ describe('game flows', () => {
     expect(s.intents).toEqual([{ type: 'dualCut', targets: [{ player: 1, stand: 1, slot: 0 }], value: 'yellow' }]);
   });
 
-  it('dual cut: clicking my own wire picks its value and passes `own`', async () => {
+  it('my own wires are not clickable while building a cut (the reveal prompt picks them)', () => {
     const s = new FakeSession(makeView());
     mount(s);
     click(root, 'wire-1-0-2');
-    click(root, 'wire-0-1-0'); // my 3 on stand B
-    expect(q(root, 'cut-value-3')!.getAttribute('aria-pressed')).toBe('true');
-    click(root, 'confirm-cut');
-    await flush();
-    expect(s.intents).toEqual([{ type: 'dualCut', targets: [{ player: 1, stand: 0, slot: 2 }], value: 3, own: { stand: 1, slot: 0 } }]);
-  });
-
-  it('picking a different value drops the own-wire choice', async () => {
-    const s = new FakeSession(makeView());
-    mount(s);
-    click(root, 'wire-1-0-2');
-    click(root, 'wire-0-1-0');
-    click(root, 'cut-value-1');
-    click(root, 'confirm-cut');
-    await flush();
-    expect(s.intents).toEqual([{ type: 'dualCut', targets: [{ player: 1, stand: 0, slot: 2 }], value: 1 }]);
+    expect((q(root, 'wire-0-1-0') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('dual scanner: toggle → two targets → value → confirm', async () => {

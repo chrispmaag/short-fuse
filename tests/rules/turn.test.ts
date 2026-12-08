@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { applyAction, legalIntents } from '../../src/engine/game';
 import type { Action, GameState } from '../../src/engine/types';
-import { act, buildState, choose, dual, expectError, ref, reveal, setupInfo, solo } from './helpers';
+import { act, buildState, choose, cutThen, dual, expectError, ref, reveal, setupInfo, solo } from './helpers';
 
 function expectWin(s: GameState): void {
   expect(s.phase).toBe('over');
@@ -12,7 +12,7 @@ function expectWin(s: GameState): void {
 describe('R-turn turn order', () => {
   it('R-turn 2 players alternate and the turn counter goes up by one each time', () => {
     let s = buildState({ stands: [[['2', '5', '5'], ['8']], [['5', '5', '7'], ['8']]] });
-    s = act(s, dual(0, [ref(1, 0, 0)], 5));
+    s = cutThen(s, dual(0, [ref(1, 0, 0)], 5));
     expect([s.current, s.turn]).toEqual([1, 2]);
     s = act(s, dual(1, [ref(0, 0, 0)], 7)); // wrong, survivable
     expect([s.current, s.turn]).toEqual([0, 3]);
@@ -73,7 +73,7 @@ describe('R-turn turn order', () => {
 
   it('R-turn a red-only hand still gets turns (it must reveal)', () => {
     let s = buildState({ stands: [[['5', '6'], ['5']], [['5'], ['r6']]] });
-    s = act(s, dual(0, [ref(1, 0, 0)], 5));
+    s = cutThen(s, dual(0, [ref(1, 0, 0)], 5));
     expect(s.current).toBe(1);
     expect(legalIntents(s, 1)).toEqual([{ type: 'revealReds' }]);
   });

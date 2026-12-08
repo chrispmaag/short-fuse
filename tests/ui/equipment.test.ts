@@ -272,7 +272,7 @@ describe('detectors and the Either-Or Probe', () => {
     const s = mount(makeView({ equipment: [card('eitherOrProbe')] }));
     click(root, 'probe-toggle');
     click(root, 'wire-1-0-2');
-    click(root, 'wire-0-0-2'); // own 2 → value 2
+    click(root, 'cut-value-2');
     expect(q(root, 'cut-value2-2')).toBeNull(); // can't repeat the first value
     expect(btn('confirm-cut').disabled).toBe(true);
     click(root, 'cut-value2-yellow');
@@ -449,9 +449,61 @@ describe('equipment log lines', () => {
   it('describes detectors, the probe and the Shock Absorber on cuts', () => {
     expect(
       line({ type: 'dualCut', turn: 3, player: 0, targets: [0, 1, 2].map((slot) => ({ player: 1 as const, stand: 0, slot })), value: 2, success: true, cutTarget: { player: 1, stand: 0, slot: 2 }, cutOwn: { player: 0, stand: 0, slot: 2 }, mistakes: 1, detector: 'triple', equipment: ['tripleScanner'] }),
-    ).toBe("You used the Triple Scanner on Bob's wires A1, A2 and A3, naming 2: correct on A3! Two 2s cut.");
+    ).toBe("You used the Triple Scanner on Bob's wires A1, A2 and A3, naming 2: correct on A3! Two 2s cut, revealing your A3.");
     expect(
       line({ type: 'dualCut', turn: 3, player: 1, targets: [{ player: 0, stand: 0, slot: 0 }], value: 3, value2: 4, success: false, stabilized: true, info: { at: { player: 0, stand: 0, slot: 0 }, value: 1 }, mistakes: 1 }),
     ).toBe('Bob named 3 or 4 with the Either-Or Probe on your wire A1: wrong, but the Shock Absorber held (no mistake). Info token: A1 is a 1.');
+  });
+});
+
+describe('reveal choice after a hit (ownCut)', () => {
+  // Ada (me) just named 4 correctly; she holds two uncut 4s (B3, B4).
+  const ownCut: PendingChoice = {
+    kind: 'ownCut',
+    chooser: 0,
+    actor: 0,
+    value: 4,
+    options: [
+      { player: 0, stand: 1, slot: 2 },
+      { player: 0, stand: 1, slot: 3 },
+    ],
+  };
+
+  it('the chooser gets a non-modal panel with position buttons and highlighted wires', () => {
+    render(makeView({ pending: ownCut }));
+    const panel = q(root, 'pending-dialog')!;
+    expect(panel.getAttribute('data-kind')).toBe('ownCut');
+    expect(panel.textContent).toContain('Choose which of your 4s to reveal');
+    expect(panel.textContent).toContain('tells your teammate');
+    expect(root.querySelector('.overlay')).toBeNull();
+    expect(q(root, 'choose-0')!.textContent).toBe('B3');
+    expect(q(root, 'choose-1')!.textContent).toBe('B4');
+    expect(q(root, 'wire-0-1-2')!.className).toContain('is-option');
+    expect(btn('wire-0-1-2').disabled).toBe(false);
+    expect(btn('wire-0-0-0').disabled).toBe(true);
+    expect(q(root, 'turn-indicator')!.textContent).toBe('Correct! Choose which wire to reveal');
+  });
+
+  it('clicking an offered wire sends the matching choose intent', async () => {
+    const s = mount(makeView({ pending: ownCut }));
+    click(root, 'wire-0-1-3');
+    await flush();
+    expect(s.intents).toEqual([{ type: 'choose', option: 1 }]);
+  });
+
+  it('the button sends the same intent', async () => {
+    const s = mount(makeView({ pending: ownCut }));
+    click(root, 'choose-0');
+    await flush();
+    expect(s.intents).toEqual([{ type: 'choose', option: 0 }]);
+  });
+
+  it('the other seat sees only who is choosing (options are private)', () => {
+    render(makeBobView({ pending: { ...ownCut, options: [] } }));
+    expect(q(root, 'pending-dialog')).toBeNull();
+    expect(q(root, 'choose-0')).toBeNull();
+    expect(q(root, 'turn-indicator')!.textContent).toBe('Ada is choosing which wire to reveal…');
+    expect(q(root, 'hint')!.textContent).toBe('Ada is choosing which wire to reveal…');
+    expect(all('button.wire:not(:disabled)')).toHaveLength(0);
   });
 });

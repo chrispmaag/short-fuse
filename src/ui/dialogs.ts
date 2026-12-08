@@ -28,7 +28,7 @@ function optionButton(view: PlayerView, ref: WireRef, i: number, verb: string, h
  */
 export function renderPendingDialog(view: PlayerView, handlers: TableHandlers, busy: boolean): HTMLElement | null {
   const p = view.pending;
-  if (!p || p.chooser !== view.me || view.phase === 'over' || p.kind === 'swapGive') return null;
+  if (!p || p.chooser !== view.me || view.phase === 'over' || p.kind === 'swapGive' || p.kind === 'ownCut') return null;
   const actor = seatName(view, p.actor);
   const isCut = p.kind === 'scannerCut';
   const value = p.value2 !== undefined ? `${valueLabel(p.value)} or ${valueLabel(p.value2)}` : valueLabel(p.value);
@@ -52,10 +52,44 @@ export function renderPendingDialog(view: PlayerView, handlers: TableHandlers, b
   );
 }
 
-/** Non-modal Wire Swap prompt: the chooser may click a highlighted wire on the table or a button here. */
+/**
+ * Non-modal prompts on my own wires (Wire Swap "give", and R-reveal-choice "ownCut"):
+ * the chooser may click a highlighted wire on their stand or a button here.
+ */
 export function renderSwapPanel(view: PlayerView, handlers: TableHandlers, busy: boolean): HTMLElement | null {
   const p = view.pending;
-  if (!p || p.kind !== 'swapGive' || p.chooser !== view.me || view.phase === 'over') return null;
+  if (!p || p.chooser !== view.me || view.phase === 'over') return null;
+  if (p.kind === 'ownCut') {
+    const v = valueLabel(p.value);
+    return h(
+      'div',
+      { class: 'swap-panel reveal-panel', role: 'group', 'aria-labelledby': 'reveal-title', testid: 'pending-dialog', 'data-kind': 'ownCut' },
+      h('p', { class: 'dialog-kicker', text: 'Correct!' }),
+      h('h2', { id: 'reveal-title', text: `Choose which of your ${p.value === 'yellow' ? 'yellow wires' : `${v}s`} to reveal` }),
+      h('p', {
+        text: 'Click one of the highlighted wires on your stand, or a button below. The position you reveal tells your teammate something about your other wires.',
+      }),
+      h(
+        'div',
+        { class: 'choice-row choice-row-wrap' },
+        p.options.map((ref, i) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn choice',
+              testid: `choose-${i}`,
+              disabled: busy,
+              'aria-label': `Reveal your wire ${posLabel(ref)}`,
+              onclick: () => handlers.choose(i),
+            },
+            h('strong', { text: posLabel(ref) }),
+          ),
+        ),
+      ),
+    );
+  }
+  if (p.kind !== 'swapGive') return null;
   return h(
     'div',
     { class: 'swap-panel', role: 'group', 'aria-labelledby': 'swap-title', testid: 'pending-dialog', 'data-kind': 'swapGive' },

@@ -23,8 +23,6 @@ export interface UiState {
   value: CutValue | null;
   /** Second value (Either-Or Probe). */
   value2: CutValue | null;
-  /** Own wire picked by clicking it (optional; engine defaults to the leftmost match). */
-  own: OwnRef | null;
   /** Equipment card in use, if any. */
   equip: EquipMode | null;
   /** An act() call is in flight. */
@@ -45,7 +43,6 @@ export function createUiState(): UiState {
     probe: false,
     value: null,
     value2: null,
-    own: null,
     equip: null,
     busy: false,
     toast: null,
@@ -63,7 +60,6 @@ export function clearSelection(ui: UiState): void {
   ui.probe = false;
   ui.value = null;
   ui.value2 = null;
-  ui.own = null;
 }
 
 /** How many targets a cut needs (sweep: the whole stand, checked separately). */

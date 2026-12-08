@@ -176,6 +176,9 @@ function choosePending(view: PlayerView): Intent {
     return { type: 'choose', option };
   };
   if (p.kind === 'scannerCut') return { type: 'choose', option: 0 };
+  // ownCut: reveal the leftmost copy. Simulation (200 seeds/preset) showed no gain
+  // from "most informative neighbour" or rightmost picks over this.
+  if (p.kind === 'ownCut') return { type: 'choose', option: 0 };
   if (p.kind === 'scannerInfo') {
     // Reveal the wire the teammate is most likely to be able to cut (most unseen copies).
     return best((o) => {

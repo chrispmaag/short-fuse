@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { legalIntents } from '../../src/engine/game';
 import type { GameState, PlayerId } from '../../src/engine/types';
-import { act, buildState, choose, cutCount, dual, expectError, isCut, ref, reveal, solo } from './helpers';
+import { act, buildState, choose, cutCount, cutThen, dual, expectError, isCut, ref, reveal, solo } from './helpers';
 
 const P0 = [['2', '5', '5'], ['y3', '8', 'r9']];
 
@@ -15,7 +15,7 @@ const TWO_RED = [['1', 'r5'], ['7', 'r8']];
 
 describe('R-scanner outcomes', () => {
   it('R-scanner exactly one target matches: that wire and the actor\'s wire are cut', () => {
-    const s = act(table(ONE), dual(0, [ref(1, 0, 0), ref(1, 0, 1)], 5));
+    const s = cutThen(table(ONE), dual(0, [ref(1, 0, 0), ref(1, 0, 1)], 5));
     expect(isCut(s, ref(1, 0, 1))).toBe(true);
     expect(isCut(s, ref(1, 0, 0))).toBe(false);
     expect(isCut(s, ref(0, 0, 1))).toBe(true);
@@ -47,7 +47,7 @@ describe('R-scanner outcomes', () => {
     expect(cutCount(s)).toBe(0);
     expect(s.players[0].scannerUsed).toBe(true);
     expect(s.phase).toBe('play');
-    const done = act(s, choose(1, 1));
+    const done = cutThen(s, choose(1, 1));
     expect(isCut(done, ref(1, 0, 2))).toBe(true);
     expect(isCut(done, ref(1, 0, 1))).toBe(false);
     expect(isCut(done, ref(0, 0, 1))).toBe(true);

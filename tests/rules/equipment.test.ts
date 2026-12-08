@@ -8,6 +8,7 @@ import {
   buildState,
   choose,
   cutCount,
+  cutThen,
   deepFreeze,
   dual,
   expectError,
@@ -188,7 +189,7 @@ describe('R-eq-timing when cards can be used', () => {
     expect(s.turn).toBe(3);
     s = act(s, useEq(0, { id: 'markerPen', at: { stand: 0, slot: 0 } })); // several in a row
     expect(s.current).toBe(0);
-    s = act(s, dual(0, [ref(1, 0, 1)], 5));
+    s = cutThen(s, dual(0, [ref(1, 0, 1)], 5));
     expect(s.current).toBe(1);
     expect(s.turn).toBe(4);
   });
@@ -358,7 +359,7 @@ describe('Cards used through useEquipment', () => {
 
   it('R-eq-shockAbsorber a successful cut is unaffected; protection also ends after a solo cut', () => {
     let s = act(table(['shockAbsorber']), useEq(0, { id: 'shockAbsorber' }));
-    s = act(s, dual(0, [ref(1, 0, 1)], 5));
+    s = cutThen(s, dual(0, [ref(1, 0, 1)], 5));
     expect(isCut(s, ref(1, 0, 1))).toBe(true);
     expect(s.stabilized ?? false).toBe(false);
     let t = buildState({ stands: [[['5', '5'], ['8']], [['1'], ['8']]], equipment: ['shockAbsorber'], unlock: [9] });

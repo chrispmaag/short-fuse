@@ -540,6 +540,41 @@ describe('online table (in-memory transport)', () => {
     expect(swapped).toBe(true);
   });
 
+  it('ownCut (ruling 20): the guest answers its own reveal choice; the host sees no positions', async () => {
+    for (let seed = 1; seed < 40; seed++) {
+      const t = await openTable(seed, ['Gus']);
+      const g = t.guests[0];
+      const players = [t.host, g];
+      t.host.session.start!();
+      await flush();
+      await finishSetup(t.host, players);
+      const rands = players.map((_, i) => makeRng(seed * 7 + i));
+      for (let step = 0; step < 300; step++) {
+        const s = t.host.session.debugState!()!;
+        if (s.phase === 'over') break;
+        if (s.pending?.kind === 'ownCut' && s.pending.chooser === 1) {
+          expect(t.host.view()!.pending).toMatchObject({ kind: 'ownCut', chooser: 1, options: [] });
+          expect(g.view()!.pending!.options).toEqual(s.pending.options);
+          expect(await t.host.session.act({ type: 'choose', option: 0 })).toMatchObject({ ok: false, code: 'NOT_YOUR_TURN' });
+          const last = s.pending.options.length - 1;
+          const want = s.pending.options[last];
+          expect(await g.session.act({ type: 'choose', option: last })).toEqual({ ok: true });
+          await flush();
+          const after = t.host.session.debugState!()!;
+          expect(after.pending).toBeNull();
+          expect(after.players[1].stands[want.stand].cut[want.slot]).toBe(true);
+          return;
+        }
+        const i = players.findIndex((p) => p.session.me === actorOf(s));
+        const intent = decideAI(players[i].view()!, rands[i]);
+        expect(await players[i].session.act(intent!)).toEqual({ ok: true });
+        await flush();
+      }
+      t.host.session.dispose();
+    }
+    throw new Error('no ownCut for the guest found');
+  });
+
   it('chat: round trip, host-assigned ids/times, sanitized, history for a late joiner', async () => {
     const t = await openTable(7, []);
     t.host.session.sendChat('  first  ');
@@ -707,7 +742,12 @@ describe('startVsAI', () => {
       disposers.push(() => session.dispose());
       expect(await session.act({ type: 'dualCut', targets: pair.targets, value: pair.value })).toEqual({ ok: true });
       expect(session.debugState!()!.pending).toMatchObject({ kind: 'scannerCut', chooser: 1 });
-      await waitFor(() => session.debugState!()!.pending === null);
+      await waitFor(() => session.debugState!()!.pending?.kind !== 'scannerCut');
+      // Ruling 20: with 2+ matching wires of mine, I then pick which one to reveal.
+      if (session.debugState!()!.pending) {
+        expect(session.debugState!()!.pending).toMatchObject({ kind: 'ownCut', chooser: 0, actor: 0 });
+        expect(await session.act({ type: 'choose', option: 0 })).toEqual({ ok: true });
+      }
       const after = session.debugState!()!;
       const cut = pair.targets.filter((r) => after.players[1].stands[r.stand].cut[r.slot]);
       expect(cut).toHaveLength(1);
@@ -745,6 +785,38 @@ describe('startVsAI', () => {
       session.dispose();
     }
     throw new Error('no suitable seed found');
+  });
+
+  it('the AI answers its own ownCut (ruling 20), with the positions hidden from the human', async () => {
+    for (let seed = 1; seed < 40; seed++) {
+      const session = startVsAI({ setup: STD, seed, aiDelayMs: 0 });
+      disposers.push(() => session.dispose());
+      const t = track(session);
+      const seen: PlayerView[] = [];
+      session.subscribe((v) => seen.push(v));
+      await finishSetup({ session } as Tracked, [t]);
+      const rand = makeRng(seed);
+      for (let step = 0; step < 300 && !seen.some((v) => v.pending?.kind === 'ownCut' && v.pending.chooser === 1); step++) {
+        await waitFor(() => {
+          const s = session.debugState!()!;
+          return s.phase === 'over' || actorOf(s) === 0;
+        });
+        if (session.debugState!()!.phase === 'over') break;
+        expect(await session.act(decideAI(t.view()!, rand)!)).toEqual({ ok: true });
+      }
+      const asked = seen.find((v) => v.pending?.kind === 'ownCut' && v.pending.chooser === 1);
+      if (!asked) {
+        session.dispose();
+        continue;
+      }
+      expect(asked.pending!.options).toEqual([]);
+      await waitFor(() => {
+        const s = session.debugState!()!;
+        return s.phase === 'over' || !(s.pending?.kind === 'ownCut' && s.pending.chooser === 1);
+      });
+      return;
+    }
+    throw new Error('no ownCut for the AI found');
   });
 
   it('chat just echoes locally', () => {
