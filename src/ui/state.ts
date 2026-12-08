@@ -1,15 +1,32 @@
-import type { CutValue, OwnRef, SessionStatus, TableSeat, WireRef } from '../engine/types';
+import type { CutValue, EquipmentId, OwnRef, PlayerId, SessionStatus, TableSeat, WireRef } from '../engine/types';
+
+export type CutDetector = 'scanner' | 'triple' | 'sweep';
+
+/** An equipment card being used through the equipment panel (not the cut builder). */
+export interface EquipMode {
+  id: EquipmentId;
+  /** Wire Swap: the wire I give. */
+  give?: OwnRef;
+  /** Recharge: seats picked so far. */
+  seats: PlayerId[];
+}
 
 /** Local, per-game UI state. Never sent over the network. */
 export interface UiState {
-  /** Teammate wires selected for a dual cut (1, or up to 2 with the scanner). */
+  /** Teammate wires selected for a dual cut. */
   targets: WireRef[];
-  /** Dual Scanner armed for the next cut. */
-  scanner: boolean;
+  /** Detector armed for the next cut (null = plain single-wire cut). */
+  detector: CutDetector | null;
+  /** Either-Or Probe armed: the picker takes a second value. */
+  probe: boolean;
   /** Value chosen in the picker. */
   value: CutValue | null;
+  /** Second value (Either-Or Probe). */
+  value2: CutValue | null;
   /** Own wire picked by clicking it (optional; engine defaults to the leftmost match). */
   own: OwnRef | null;
+  /** Equipment card in use, if any. */
+  equip: EquipMode | null;
   /** An act() call is in flight. */
   busy: boolean;
   toast: string | null;
@@ -24,9 +41,12 @@ export interface UiState {
 export function createUiState(): UiState {
   return {
     targets: [],
-    scanner: false,
+    detector: null,
+    probe: false,
     value: null,
+    value2: null,
     own: null,
+    equip: null,
     busy: false,
     toast: null,
     connection: 'connected',
@@ -36,23 +56,41 @@ export function createUiState(): UiState {
   };
 }
 
+/** Clear the dual-cut builder (targets, detector, probe, values). */
 export function clearSelection(ui: UiState): void {
   ui.targets = [];
-  ui.scanner = false;
+  ui.detector = null;
+  ui.probe = false;
   ui.value = null;
+  ui.value2 = null;
   ui.own = null;
+}
+
+/** How many targets a cut needs (sweep: the whole stand, checked separately). */
+export function targetsNeeded(d: CutDetector | null): number {
+  return d === 'scanner' ? 2 : d === 'triple' ? 3 : 1;
 }
 
 export interface TableHandlers {
   /** Click on any enabled wire tile. */
   clickWire(ref: WireRef): void;
-  toggleScanner(): void;
+  /** Select / deselect a detector in the dual-cut builder. */
+  setDetector(d: CutDetector): void;
+  toggleProbe(): void;
   pickValue(v: CutValue): void;
+  pickValue2(v: CutValue): void;
   confirmCut(): void;
   cancelCut(): void;
   solo(v: CutValue): void;
   revealReds(): void;
-  choose(option: 0 | 1): void;
+  choose(option: number): void;
+  /** Click on a card's Use button. */
+  equip(id: EquipmentId): void;
+  /** Seat picked in the equipment panel (Recharge / Hand Off / Wire Swap). */
+  equipSeat(p: PlayerId): void;
+  equipConfirm(): void;
+  equipCancel(): void;
+  pingValue(n: number): void;
   dismissToast(): void;
   playAgain(): void;
   backToLobby(): void;

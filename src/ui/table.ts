@@ -1,5 +1,7 @@
-import type { CutValue, PlayerId, PlayerView, WireRef } from '../engine/types';
-import { renderPendingDialog, renderToast } from './dialogs';
+import type { CutValue, PlayerId, PlayerView, SlotView, WireRef } from '../engine/types';
+import { cutReady, pickerValues, targetsComplete, value2Options } from './cut';
+import { renderPendingDialog, renderSwapPanel, renderToast } from './dialogs';
+import { detectorAvailable, equipUsable, renderEquipPanel, renderEquipmentRow } from './equipment';
 import { append, clear, h } from './dom';
 import { logSentence, outcomeDetail, outcomeTitle, phaseLabel, turnText } from './format';
 import {
@@ -9,6 +11,8 @@ import {
   cutCount,
   heldValues,
   isMyPlayTurn,
+  labelPairs,
+  lastTurnRefs,
   posLabel,
   refKey,
   sameRef,
@@ -21,7 +25,7 @@ import {
   valueLabel,
   wireText,
 } from './rules';
-import type { TableHandlers, UiState } from './state';
+import { targetsNeeded, type CutDetector, type TableHandlers, type UiState } from './state';
 import { COLOR_GLYPH, COLOR_LETTER, renderToken, renderWireTile, wireFace } from './wire';
 
 export type { TableHandlers, UiState } from './state';
@@ -31,6 +35,7 @@ export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, ha
   clear(root);
   const mate = teammateOf(view);
   const myTurn = view.current === view.me && view.phase !== 'over';
+  const last = new Set(view.phase === 'over' ? [] : lastTurnRefs(view).map(refKey));
   const table = h('div', {
     class: `table phase-${view.phase}${myTurn ? ' is-my-turn' : ''}`,
     testid: 'table',
@@ -42,9 +47,10 @@ export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, ha
     renderHud(view),
     view.phase === 'over' ? renderOutcome(view, ui, handlers) : null,
     ui.connection === 'disconnected' && view.phase !== 'over' ? renderDisconnected(handlers) : null,
-    renderSeat(view, mate, 'top', ui, handlers),
+    renderSeat(view, mate, 'top', ui, handlers, last),
     renderTrack(view),
-    renderSeat(view, view.me, 'bottom', ui, handlers),
+    renderEquipmentRow(view, ui, handlers),
+    renderSeat(view, view.me, 'bottom', ui, handlers, last),
     view.phase === 'over' ? null : renderControls(view, ui, handlers),
   ]);
   root.appendChild(table);
@@ -92,7 +98,7 @@ function renderDetonator(view: PlayerView): HTMLElement {
   return h(
     'div',
     {
-      class: `detonator${left <= 1 ? ' is-critical' : ''}`,
+      class: `detonator${left <= 1 ? ' is-critical' : ''}${view.stabilized ? ' is-shielded' : ''}`,
       testid: 'mistakes',
       'data-mistakes': mistakes,
       'data-limit': limit,
@@ -106,6 +112,9 @@ function renderDetonator(view: PlayerView): HTMLElement {
     h('span', { class: 'det-label' }, 'Detonator ', h('strong', { text: `${mistakes}/${limit}` })),
     h('span', { class: 'det-track' }, segs),
     h('span', { class: 'det-sub', text: sub }),
+    view.stabilized
+      ? h('span', { class: 'badge badge-shield', testid: 'shielded', title: 'Shock Absorber: a miss this turn will not count', text: '⛨ Shielded' })
+      : null,
   );
 }
 
@@ -113,16 +122,36 @@ function renderDetonator(view: PlayerView): HTMLElement {
 // Seats and stands
 // ---------------------------------------------------------------------------
 
-function wireClickable(view: PlayerView, ui: UiState, ref: WireRef, cut: boolean, color: string | undefined): boolean {
-  if (ui.busy || cut) return false;
+function wireClickable(view: PlayerView, ui: UiState, ref: WireRef, slot: SlotView, color: string | undefined): boolean {
+  if (ui.busy || view.phase === 'over') return false;
   const mine = ref.player === view.me;
+  const p = view.pending;
+  if (p) return p.kind === 'swapGive' && p.chooser === view.me && mine && p.options.some((o) => sameRef(o, ref));
+  if (ui.equip && view.phase === 'play') {
+    if (!mine) return false;
+    const at = (o: { stand: number; slot: number }) => o.stand === ref.stand && o.slot === ref.slot;
+    switch (ui.equip.id) {
+      case 'markerPen':
+        return !slot.cut && color === 'blue';
+      case 'matchTag':
+        return labelPairs(view, 'equal').some(at);
+      case 'mismatchTag':
+        return labelPairs(view, 'notEqual').some(at);
+      case 'wireSwap':
+        return !slot.cut;
+      default:
+        return false;
+    }
+  }
+  const cut = slot.cut;
+  if (cut) return false;
   if (canPlaceSetupToken(view)) return mine && color === 'blue';
   if (!isMyPlayTurn(view)) return false;
   if (!mine) return true;
   return ui.targets.length > 0 && (color === 'blue' || color === 'yellow');
 }
 
-function renderSeat(view: PlayerView, p: PlayerId, pos: 'top' | 'bottom', ui: UiState, handlers: TableHandlers): HTMLElement {
+function renderSeat(view: PlayerView, p: PlayerId, pos: 'top' | 'bottom', ui: UiState, handlers: TableHandlers, last: Set<string>): HTMLElement {
   const seat = view.seats[p];
   const mine = p === view.me;
   const isCurrent = view.current === p && view.phase !== 'over';
@@ -149,9 +178,10 @@ function renderSeat(view: PlayerView, p: PlayerId, pos: 'top' | 'bottom', ui: Ui
       const finalWire = view.final?.stands[p]?.[s]?.[i] ?? null;
       const wire = slot.wire ?? finalWire;
       const tokens = slot.cut ? [] : tokensAt(view, ref);
-      const clickable = wireClickable(view, ui, ref, slot.cut, wire?.color);
+      const clickable = wireClickable(view, ui, ref, slot, wire?.color);
+      const give = ui.equip?.give;
       const selected = mine
-        ? !!ui.own && ui.own.stand === s && ui.own.slot === i
+        ? (!!ui.own && ui.own.stand === s && ui.own.slot === i) || (!!give && give.stand === s && give.slot === i)
         : ui.targets.some((t) => sameRef(t, ref));
       const tile = renderWireTile({
         ref,
@@ -164,10 +194,22 @@ function renderSeat(view: PlayerView, p: PlayerId, pos: 'top' | 'bottom', ui: Ui
         selected,
         option: !!view.pending?.options.some((o) => sameRef(o, ref)),
         justCut: ui.justCut.has(refKey(ref)),
+        last: last.has(refKey(ref)),
         onClick: (r) => handlers.clickWire(r),
       });
       const tokenSlot = h('span', { class: 'token-slot' }, tokens.map((t) => renderToken(ref, t)));
-      return h('div', { class: 'cell' }, pos === 'top' ? [tokenSlot, tile] : [tile, tokenSlot]);
+      const label = (view.labels ?? []).find((l) => l.player === p && l.stand === s && l.slot === i);
+      const labelEl = label
+        ? h('span', {
+            class: `wire-label label-${label.kind}`,
+            testid: `label-${p}-${s}-${i}`,
+            'data-kind': label.kind,
+            role: 'img',
+            'aria-label': `${posLabel(ref)} and ${posLabel({ stand: s, slot: i + 1 })}: ${label.kind === 'equal' ? 'same value' : 'different values'}`,
+            text: label.kind === 'equal' ? '=' : '≠',
+          })
+        : null;
+      return h('div', { class: 'cell' }, pos === 'top' ? [tokenSlot, tile] : [tile, tokenSlot], labelEl);
     });
     return h(
       'div',
@@ -254,51 +296,86 @@ function controlHint(view: PlayerView, ui: UiState): string {
   const mate = seatName(view, teammateOf(view));
   if (view.phase === 'over') return '';
   if (view.pending) {
-    return view.pending.chooser === view.me
-      ? 'Your teammate used the Dual Scanner on your wires: make your choice.'
-      : `Waiting for ${seatName(view, view.pending.chooser)} to answer the scanner…`;
+    if (view.pending.chooser === view.me) {
+      return view.pending.kind === 'swapGive'
+        ? 'Your teammate wants to swap: pick one of your uncut wires to give.'
+        : 'Your teammate scanned your wires: make your choice.';
+    }
+    return `Waiting for ${seatName(view, view.pending.chooser)} to choose…`;
   }
   if (view.phase === 'setup') {
     return view.current === view.me
       ? `Click one of your blue wires to place your info token. ${mate} will see its value.`
       : `${seatName(view, view.current)} is placing an info token…`;
   }
+  if (ui.equip) return '';
   if (view.current !== view.me) return `${seatName(view, view.current)} is deciding…`;
   if (heldValues(view).length === 0) return canRevealReds(view) ? 'Only red wires left in your hand: reveal them.' : 'Nothing to cut.';
-  const need = ui.scanner ? 2 : 1;
   if (ui.targets.length === 0) {
-    return ui.scanner ? `Dual Scanner on: pick two of ${mate}'s hidden wires.` : `Pick one of ${mate}'s hidden wires to cut.`;
+    if (ui.detector === 'scanner') return `Dual Scanner on: pick two of ${mate}'s hidden wires.`;
+    if (ui.detector === 'triple') return `Triple Scanner on: pick three of ${mate}'s hidden wires.`;
+    if (ui.detector === 'sweep') return `Stand Sweep on: click any wire of one of ${mate}'s stands.`;
+    return `Pick one of ${mate}'s hidden wires to cut.`;
   }
-  if (ui.targets.length < need) return 'Pick a second wire for the scanner.';
+  if (!targetsComplete(view, ui)) {
+    const left = targetsNeeded(ui.detector) - ui.targets.length;
+    return `Pick ${left} more wire${left === 1 ? '' : 's'}.`;
+  }
   if (ui.value === null) return 'Name a value you hold (or click your own matching wire).';
+  if (ui.probe && ui.value2 === null) return 'Either-Or Probe: name a second value.';
   return 'Ready. Confirm the cut.';
+}
+
+const DETECTOR_LABEL: Record<CutDetector, string> = { scanner: 'Dual Scanner', triple: 'Triple Scanner', sweep: 'Stand Sweep' };
+
+function detectorButton(ui: UiState, handlers: TableHandlers, d: CutDetector): HTMLElement {
+  const on = ui.detector === d;
+  const btn = h(
+    'button',
+    {
+      type: 'button',
+      class: `btn btn-scanner${on ? ' is-on' : ''}`,
+      testid: `detector-${d}`,
+      'aria-pressed': on ? 'true' : 'false',
+      disabled: ui.busy,
+    },
+    h('span', { class: 'scanner-icon', 'aria-hidden': 'true', text: d === 'sweep' ? '⇔' : '⌖' }),
+    ` ${DETECTOR_LABEL[d]}: ${on ? 'ON' : 'off'}`,
+  );
+  if (d !== 'scanner') {
+    btn.addEventListener('click', () => handlers.setDetector(d));
+    return btn;
+  }
+  // `scanner-toggle` is kept as an alias (older tests); the click handler lives on the wrapper.
+  return h('span', { class: 'alias', testid: 'scanner-toggle', 'data-on': on ? 'true' : 'false', onclick: () => !ui.busy && handlers.setDetector('scanner') }, btn);
 }
 
 function renderControls(view: PlayerView, ui: UiState, handlers: TableHandlers): HTMLElement {
   const box = h('section', { class: 'controls', testid: 'controls', 'aria-label': 'Actions' });
+  const swap = renderSwapPanel(view, handlers, ui.busy);
+  if (swap) box.appendChild(swap);
   const hint = controlHint(view, ui);
   if (hint) box.appendChild(h('p', { class: 'hint', testid: 'hint', role: 'status', text: hint }));
+  const equipPanel = renderEquipPanel(view, ui, handlers);
+  if (equipPanel) {
+    box.appendChild(equipPanel);
+    return box;
+  }
   if (!isMyPlayTurn(view)) return box;
 
-  const me = view.seats[view.me];
-  const held = heldValues(view);
   const row = h('div', { class: 'control-row' });
-
-  if (me && !me.scannerUsed && held.length > 0) {
+  for (const d of ['scanner', 'triple', 'sweep'] as const) if (detectorAvailable(view, d) || ui.detector === d) row.appendChild(detectorButton(ui, handlers, d));
+  if (equipUsable(view, 'eitherOrProbe') || ui.probe) {
     row.appendChild(
-      h(
-        'button',
-        {
-          type: 'button',
-          class: `btn btn-scanner${ui.scanner ? ' is-on' : ''}`,
-          testid: 'scanner-toggle',
-          'aria-pressed': ui.scanner ? 'true' : 'false',
-          disabled: ui.busy,
-          onclick: () => handlers.toggleScanner(),
-        },
-        h('span', { class: 'scanner-icon', 'aria-hidden': 'true', text: '⌖' }),
-        ` Dual Scanner: ${ui.scanner ? 'ON' : 'off'}`,
-      ),
+      h('button', {
+        type: 'button',
+        class: `btn btn-scanner${ui.probe ? ' is-on' : ''}`,
+        testid: 'probe-toggle',
+        'aria-pressed': ui.probe ? 'true' : 'false',
+        disabled: ui.busy,
+        onclick: () => handlers.toggleProbe(),
+        text: `Either-Or Probe: ${ui.probe ? 'ON' : 'off'}`,
+      }),
     );
   }
 
@@ -329,17 +406,32 @@ function renderControls(view: PlayerView, ui: UiState, handlers: TableHandlers):
   }
   if (row.childNodes.length) box.appendChild(row);
 
-  if (ui.targets.length > 0) box.appendChild(renderPicker(view, ui, handlers, held));
+  if (ui.targets.length > 0) box.appendChild(renderPicker(view, ui, handlers));
   return box;
 }
 
-function renderPicker(view: PlayerView, ui: UiState, handlers: TableHandlers, held: CutValue[]): HTMLElement {
-  const need = ui.scanner ? 2 : 1;
-  const ready = ui.targets.length === need && ui.value !== null && !ui.busy;
+function valueButton(v: CutValue, on: boolean, testid: string, busy: boolean, onclick: () => void): HTMLElement {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: `pick${v === 'yellow' ? ' pick-yellow' : ''}${on ? ' is-on' : ''}`,
+      testid,
+      'aria-pressed': on ? 'true' : 'false',
+      'aria-label': v === 'yellow' ? 'Yellow' : `Value ${v}`,
+      disabled: busy,
+      onclick,
+    },
+    v === 'yellow' ? [h('span', { 'aria-hidden': 'true', text: COLOR_GLYPH.yellow }), ' Y'] : String(v),
+  );
+}
+
+function renderPicker(view: PlayerView, ui: UiState, handlers: TableHandlers): HTMLElement {
+  const ready = cutReady(view, ui);
   const targets = ui.targets.map(posLabel).join(' + ');
-  const confirmText =
-    ui.value === null ? 'Cut' : ui.scanner ? `Scan ${targets} for ${valueLabel(ui.value)}` : `Cut ${targets} as ${valueLabel(ui.value)}`;
-  const ownWire = ui.own ? view.seats[view.me]?.stands[ui.own.stand]?.[ui.own.slot]?.wire : null;
+  const named = ui.value === null ? '' : ui.probe && ui.value2 !== null ? `${valueLabel(ui.value)} or ${valueLabel(ui.value2)}` : valueLabel(ui.value);
+  const confirmText = ui.value === null ? 'Cut' : ui.detector ? `${DETECTOR_LABEL[ui.detector]} ${targets} for ${named}` : `Cut ${targets} as ${named}`;
+  const ownWire = ui.own && !ui.probe ? view.seats[view.me]?.stands[ui.own.stand]?.[ui.own.slot]?.wire : null;
 
   return h(
     'div',
@@ -348,22 +440,18 @@ function renderPicker(view: PlayerView, ui: UiState, handlers: TableHandlers, he
     h(
       'div',
       { class: 'picker-values', role: 'group', 'aria-labelledby': 'picker-title' },
-      held.map((v) =>
-        h(
-          'button',
-          {
-            type: 'button',
-            class: `pick${v === 'yellow' ? ' pick-yellow' : ''}${ui.value === v ? ' is-on' : ''}`,
-            testid: `cut-value-${valueId(v)}`,
-            'aria-pressed': ui.value === v ? 'true' : 'false',
-            'aria-label': v === 'yellow' ? 'Yellow' : `Value ${v}`,
-            disabled: ui.busy,
-            onclick: () => handlers.pickValue(v),
-          },
-          v === 'yellow' ? [h('span', { 'aria-hidden': 'true', text: COLOR_GLYPH.yellow }), ' Y'] : String(v),
-        ),
-      ),
+      pickerValues(view, ui).map((v) => valueButton(v, ui.value === v, `cut-value-${valueId(v)}`, ui.busy, () => handlers.pickValue(v))),
     ),
+    ui.probe
+      ? [
+          h('p', { class: 'picker-title', id: 'picker2-title', text: 'Or a second value (Either-Or Probe)' }),
+          h(
+            'div',
+            { class: 'picker-values', role: 'group', 'aria-labelledby': 'picker2-title', testid: 'value2-picker' },
+            value2Options(view, ui).map((v) => valueButton(v, ui.value2 === v, `cut-value2-${valueId(v)}`, ui.busy, () => handlers.pickValue2(v))),
+          ),
+        ]
+      : null,
     h(
       'div',
       { class: 'picker-actions' },
@@ -373,7 +461,7 @@ function renderPicker(view: PlayerView, ui: UiState, handlers: TableHandlers, he
   );
 }
 
-// ---------------------------------------------------------------------------
+
 // End of game / connection
 // ---------------------------------------------------------------------------
 

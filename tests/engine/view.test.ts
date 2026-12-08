@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, createGame } from '../../src/engine/game';
+import { applyAction, createGame, legalIntents, intentToAction } from '../../src/engine/game';
+import { makeRng, pick } from '../../src/engine/rng';
 import { projectView, validatedValues } from '../../src/engine/view';
 import { PRESETS, type GameState, type PlayerId, type PlayerView } from '../../src/engine/types';
 import { makeState, ref } from './fixtures';
@@ -115,5 +116,40 @@ describe('R-validated', () => {
     // No yellow in play: never validated.
     const noY = makeState({ hands: [[[1], [1]], [[1], [1]]], cut: [[0, 0, 0], [0, 1, 0], [1, 0, 0], [1, 1, 0]] });
     expect(validatedValues(noY)).toEqual([1]);
+  });
+});
+
+describe('R-validated regression: yellow only once every in-play yellow is cut', () => {
+  const allYellowCut = (s: GameState): boolean =>
+    s.players.every((p) => p.stands.every((st) => st.wires.every((w, i) => w.color !== 'yellow' || st.cut[i])));
+  const check = (s: GameState): void => {
+    const expected = s.setup.yellow.inPlay > 0 && allYellowCut(s);
+    for (const p of s.players) expect(projectView(s, p.id).validated.includes('yellow')).toBe(expected);
+  };
+
+  it('holds at every step of AI games on every preset', () => {
+    for (const preset of PRESETS) for (let seed = 1; seed <= 25; seed++) playAIGame(seed, preset.setup, { onStep: ({ after }) => check(after) });
+  });
+
+  it('holds for random legal play from the reported deal (Standard, seed 77)', () => {
+    for (let trial = 0; trial < 40; trial++) {
+      let s = createGame({ seed: 77, names: ['You', 'AI'], setup: PRESETS[1].setup });
+      const rand = makeRng(trial);
+      for (let step = 0; step < 80 && s.phase !== 'over'; step++) {
+        check(s);
+        const actor = (s.pending ? s.pending.chooser : s.current) as PlayerId;
+        const res = applyAction(s, intentToAction(pick(rand, legalIntents(s, actor)), actor));
+        if (!res.ok) throw new Error(res.error);
+        s = res.state;
+      }
+    }
+  });
+
+  it('a yellow still on a stand blocks validation even if the setup count is off', () => {
+    const s = makeState({ hands: [[[1], ['y2']], [['y3'], [4]]], cut: [[1, 0, 0]] });
+    s.setup.yellow.inPlay = 1;
+    expect(validatedValues(s)).not.toContain('yellow');
+    s.players[0].stands[1].cut[0] = true;
+    expect(validatedValues(s)).toContain('yellow');
   });
 });

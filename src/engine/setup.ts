@@ -8,8 +8,10 @@ import {
   BLUE_COPIES,
   BLUE_MAX,
   COLORED_KINDS,
+  EQUIPMENT,
   standsFor,
   type ColorMarker,
+  type EquipmentCard,
   type ColoredSpec,
   type PlayerId,
   type SetupConfig,
@@ -47,16 +49,19 @@ export function validateSetup(cfg: SetupConfig): string | null {
   const yellow = checkColored('Yellow wires', cfg.yellow);
   if (yellow) return yellow;
   if (cfg.yellow.inPlay % 2 !== 0) return 'Yellow wires: the number in play must be even (0, 2 or 4).';
+  if (cfg.equipment !== undefined && typeof cfg.equipment !== 'boolean') return 'Equipment must be on or off.';
   return null;
 }
 
-/** Deep copy of a setup config (only the known fields). */
+/** Deep copy of a setup config (only the known fields; `equipment` only when set). */
 export function cloneSetup(cfg: SetupConfig): SetupConfig {
-  return {
+  const copy: SetupConfig = {
     blueMax: cfg.blueMax,
     red: { inPlay: cfg.red.inPlay, drawn: cfg.red.drawn },
     yellow: { inPlay: cfg.yellow.inPlay, drawn: cfg.yellow.drawn },
   };
+  if (cfg.equipment !== undefined) copy.equipment = cfg.equipment;
+  return copy;
 }
 
 /** In-place Fisher–Yates shuffle driven by the threaded RNG state; returns the new state. */
@@ -154,4 +159,18 @@ export function dealWires(
   });
   for (const hand of stands) for (const stand of hand) stand.sort((a, b) => a.sort - b.sort);
   return { stands, rng: state };
+}
+
+/**
+ * R-equipment: `count` distinct cards drawn at random from EQUIPMENT with
+ * value <= blueMax (all of them if fewer qualify), listed by card value.
+ */
+export function drawEquipment(count: number, blueMax: number, rng: number): { cards: EquipmentCard[]; rng: number } {
+  const eligible = EQUIPMENT.filter((d) => d.value <= blueMax).map((d) => ({ id: d.id, value: d.value }));
+  const state = shuffleInPlace(eligible, rng);
+  const cards = eligible
+    .slice(0, Math.min(count, eligible.length))
+    .sort((a, b) => a.value - b.value)
+    .map((c): EquipmentCard => ({ id: c.id, value: c.value, used: false }));
+  return { cards, rng: state };
 }

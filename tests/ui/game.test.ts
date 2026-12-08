@@ -91,7 +91,7 @@ describe('game flows', () => {
     const s = new FakeSession(makeView());
     mount(s);
     click(root, 'scanner-toggle');
-    expect(q(root, 'scanner-toggle')!.getAttribute('aria-pressed')).toBe('true');
+    expect(q(root, 'detector-scanner')!.getAttribute('aria-pressed')).toBe('true');
     click(root, 'wire-1-0-2');
     click(root, 'cut-value-2');
     expect((q(root, 'confirm-cut') as HTMLButtonElement).disabled).toBe(true);
@@ -107,6 +107,7 @@ describe('game flows', () => {
           { player: 1, stand: 0, slot: 3 },
         ],
         value: 2,
+        detector: 'scanner',
       },
     ]);
   });

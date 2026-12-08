@@ -71,7 +71,20 @@ describe('lobby', () => {
     expect((q(root, 'play-ai') as HTMLButtonElement).disabled).toBe(false);
 
     click(root, 'play-ai');
-    expect(hs.playAI).toHaveBeenCalledWith({ blueMax: 8, red: { inPlay: 5, drawn: 5 }, yellow: { inPlay: 2, drawn: 4 } }, '');
+    expect(hs.playAI).toHaveBeenCalledWith({ blueMax: 8, red: { inPlay: 5, drawn: 5 }, yellow: { inPlay: 2, drawn: 4 }, equipment: true }, '');
+  });
+
+  it('custom equipment checkbox is on by default and can be turned off', () => {
+    const hs = handlers();
+    renderLobby(root, { preset: 'custom' }, hs);
+    const box = q(root, 'custom-equipment') as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(q(root, 'custom-summary')!.textContent).toContain('equipment');
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    expect(q(root, 'custom-summary')!.textContent).not.toContain('equipment');
+    click(root, 'host-online');
+    expect(hs.hostTable.mock.calls[0][0].equipment).toBe(false);
   });
 
   it('switching back to a preset re-enables the buttons', () => {

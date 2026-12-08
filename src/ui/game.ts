@@ -1,8 +1,10 @@
-import { wireValue, type GameSession, type Intent, type PlayerId, type PlayerView, type TableSeat } from '../engine/types';
+import { wireValue, type CutValue, type GameSession, type Intent, type PlayerId, type PlayerView, type TableSeat } from '../engine/types';
+import { buildCutIntent, pickerValues } from './cut';
+import { equipUsable, rechargeableSeats } from './equipment';
 import { mountChat } from './chat';
 import { captureFocus, clear, h, restoreFocus } from './dom';
-import { canPlaceSetupToken, heldValues, isMyPlayTurn, refKey, sameRef } from './rules';
-import { clearSelection, createUiState, type TableHandlers, type UiState } from './state';
+import { canPlaceSetupToken, heldValues, isMyPlayTurn, labelPairs, refKey, sameRef, uncutOnStand } from './rules';
+import { clearSelection, createUiState, targetsNeeded, type TableHandlers, type UiState } from './state';
 import { renderLog, renderTable } from './table';
 
 export interface GameCallbacks {
@@ -94,6 +96,7 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
 
   const act = async (intent: Intent) => {
     clearSelection(ui);
+    ui.equip = null;
     ui.busy = true;
     render();
     try {
@@ -112,51 +115,114 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
       const view = latest;
       if (!view || ui.busy) return;
       const slot = view.seats[ref.player]?.stands[ref.stand]?.[ref.slot];
-      if (!slot || slot.cut) return;
+      if (!slot) return;
       const mine = ref.player === view.me;
+      const own = { stand: ref.stand, slot: ref.slot };
+
+      // Wire Swap prompt addressed to me: clicking an offered wire answers it.
+      const p = view.pending;
+      if (p) {
+        if (p.kind === 'swapGive' && p.chooser === view.me) {
+          const idx = p.options.findIndex((o) => sameRef(o, ref));
+          if (idx >= 0) void act({ type: 'choose', option: idx });
+        }
+        return;
+      }
+
+      // Equipment card waiting for a wire of mine.
+      if (ui.equip) {
+        if (!mine) return;
+        const id = ui.equip.id;
+        if (id === 'markerPen' && !slot.cut && slot.wire?.color === 'blue') void act({ type: 'useEquipment', use: { id, at: own } });
+        else if (id === 'matchTag' || id === 'mismatchTag') {
+          if (labelPairs(view, id === 'matchTag' ? 'equal' : 'notEqual').some((o) => o.stand === own.stand && o.slot === own.slot)) {
+            void act({ type: 'useEquipment', use: { id, at: own } });
+          }
+        } else if (id === 'wireSwap' && !slot.cut) {
+          ui.equip.give = own;
+          render();
+        }
+        return;
+      }
+
+      if (slot.cut) return;
       if (canPlaceSetupToken(view)) {
-        if (mine && slot.wire?.color === 'blue') void act({ type: 'setupInfo', wire: { stand: ref.stand, slot: ref.slot } });
+        if (mine && slot.wire?.color === 'blue') void act({ type: 'setupInfo', wire: own });
         return;
       }
       if (!isMyPlayTurn(view)) return;
       if (!mine) {
-        const idx = ui.targets.findIndex((t) => sameRef(t, ref));
-        if (idx >= 0) ui.targets.splice(idx, 1);
-        else if (!ui.scanner) ui.targets = [ref];
-        else ui.targets = [...ui.targets, ref].slice(-2);
+        if (ui.detector === 'sweep') {
+          const already = ui.targets.length > 0 && ui.targets[0].player === ref.player && ui.targets[0].stand === ref.stand;
+          ui.targets = already ? [] : uncutOnStand(view, ref.player, ref.stand);
+        } else {
+          const idx = ui.targets.findIndex((t) => sameRef(t, ref));
+          const cap = targetsNeeded(ui.detector);
+          if (idx >= 0) ui.targets.splice(idx, 1);
+          else if (cap === 1) ui.targets = [ref];
+          else ui.targets = [...ui.targets, ref].slice(-cap);
+        }
         if (ui.targets.length === 0) {
           ui.value = null;
+          ui.value2 = null;
           ui.own = null;
         }
       } else if (ui.targets.length > 0 && slot.wire && slot.wire.color !== 'red') {
-        if (ui.own && ui.own.stand === ref.stand && ui.own.slot === ref.slot) {
-          ui.own = null;
-        } else {
-          ui.own = { stand: ref.stand, slot: ref.slot };
-          ui.value = wireValue(slot.wire) as number | 'yellow';
+        const v = wireValue(slot.wire) as CutValue;
+        if (ui.own && ui.own.stand === ref.stand && ui.own.slot === ref.slot) ui.own = null;
+        else if (pickerValues(view, ui).includes(v)) {
+          ui.own = own;
+          ui.value = v;
+          if (ui.value2 === v) ui.value2 = null;
         }
       }
       render();
     },
-    toggleScanner() {
-      ui.scanner = !ui.scanner;
-      if (!ui.scanner && ui.targets.length > 1) ui.targets = ui.targets.slice(0, 1);
+    setDetector(d) {
+      const view = latest;
+      if (!view || ui.busy) return;
+      if (ui.detector === d) {
+        ui.detector = null;
+        ui.targets = d === 'sweep' ? [] : ui.targets.slice(0, 1);
+      } else {
+        const prev = ui.detector;
+        ui.detector = d;
+        if (d === 'sweep' || prev === 'sweep') ui.targets = [];
+        else ui.targets = ui.targets.slice(0, targetsNeeded(d));
+      }
+      ui.equip = null;
+      const allowed = pickerValues(view, ui);
+      if (ui.value !== null && !allowed.includes(ui.value)) {
+        ui.value = null;
+        ui.own = null;
+      }
+      if (ui.value2 !== null && !allowed.includes(ui.value2)) ui.value2 = null;
+      render();
+    },
+    toggleProbe() {
+      ui.probe = !ui.probe;
+      ui.value2 = null;
+      ui.equip = null;
       render();
     },
     pickValue(v) {
       ui.value = v;
+      if (ui.value2 === v) ui.value2 = null;
       if (ui.own && latest) {
         const w = latest.seats[latest.me]?.stands[ui.own.stand]?.[ui.own.slot]?.wire;
         if (!w || wireValue(w) !== v) ui.own = null;
       }
       render();
     },
+    pickValue2(v) {
+      if (v === ui.value) return;
+      ui.value2 = v;
+      render();
+    },
     confirmCut() {
-      const need = ui.scanner ? 2 : 1;
-      if (ui.targets.length !== need || ui.value === null) return;
-      const intent: Intent = { type: 'dualCut', targets: ui.targets.map((t) => ({ ...t })), value: ui.value };
-      if (ui.own) intent.own = { ...ui.own };
-      void act(intent);
+      if (!latest) return;
+      const intent = buildCutIntent(latest, ui);
+      if (intent) void act(intent);
     },
     cancelCut() {
       clearSelection(ui);
@@ -170,6 +236,48 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
     },
     choose(option) {
       void act({ type: 'choose', option });
+    },
+    equip(id) {
+      const view = latest;
+      if (!view || ui.busy) return;
+      // Cut-builder cards toggle a detector / the probe.
+      if (id === 'tripleScanner' || id === 'standSweep') return handlers.setDetector(id === 'tripleScanner' ? 'triple' : 'sweep');
+      if (id === 'eitherOrProbe') {
+        if (ui.probe || equipUsable(view, id)) handlers.toggleProbe();
+        return;
+      }
+      if (ui.equip?.id === id) return handlers.equipCancel();
+      if (!equipUsable(view, id)) return;
+      if (id === 'fuseRewind' || id === 'shockAbsorber') {
+        void act({ type: 'useEquipment', use: { id } });
+        return;
+      }
+      clearSelection(ui);
+      ui.equip = { id, seats: id === 'recharge' ? rechargeableSeats(view).slice(0, 2) : [] };
+      render();
+    },
+    equipSeat(p) {
+      const mode = ui.equip;
+      if (!mode || ui.busy) return;
+      if (mode.id === 'recharge') {
+        mode.seats = mode.seats.includes(p) ? mode.seats.filter((s) => s !== p) : [...mode.seats, p].slice(-2);
+        render();
+      } else if (mode.id === 'handOff') {
+        void act({ type: 'useEquipment', use: { id: 'handOff', next: p } });
+      } else if (mode.id === 'wireSwap' && mode.give) {
+        void act({ type: 'useEquipment', use: { id: 'wireSwap', give: mode.give, with: p } });
+      }
+    },
+    equipConfirm() {
+      const mode = ui.equip;
+      if (mode?.id === 'recharge' && mode.seats.length >= 1) void act({ type: 'useEquipment', use: { id: 'recharge', seats: [...mode.seats].sort((a, b) => a - b) } });
+    },
+    equipCancel() {
+      ui.equip = null;
+      render();
+    },
+    pingValue(n) {
+      if (ui.equip?.id === 'teamPing') void act({ type: 'useEquipment', use: { id: 'teamPing', value: n } });
     },
     dismissToast() {
       clearTimeout(toastTimer);
@@ -197,6 +305,7 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
     const newGame = !!prev && ((prev.phase === 'over' && view.phase !== 'over') || view.log.length < prev.log.length);
     if (newGame) {
       clearSelection(ui);
+      ui.equip = null;
       prevCut = null;
     }
     const nowCut = cutKeys(view);
@@ -206,11 +315,17 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
     // Drop a selection that no longer makes sense.
     if (!isMyPlayTurn(view)) clearSelection(ui);
     else {
-      ui.targets = ui.targets.filter((t) => !view.seats[t.player]?.stands[t.stand]?.[t.slot]?.cut);
-      if (ui.value !== null && !heldValues(view).includes(ui.value)) ui.value = null;
+      if (ui.detector === 'scanner' && view.seats[view.me]?.scannerUsed) ui.detector = null;
+      if (ui.detector === 'triple' && !equipUsable(view, 'tripleScanner')) ui.detector = null;
+      if (ui.detector === 'sweep' && !equipUsable(view, 'standSweep')) ui.detector = null;
+      if (ui.probe && !equipUsable(view, 'eitherOrProbe')) ui.probe = false;
+      ui.targets = ui.targets.filter((t) => !view.seats[t.player]?.stands[t.stand]?.[t.slot]?.cut).slice(0, ui.detector === 'sweep' ? undefined : targetsNeeded(ui.detector));
+      const held = heldValues(view);
+      if (ui.value !== null && !held.includes(ui.value)) ui.value = null;
+      if (!ui.probe || (ui.value2 !== null && !held.includes(ui.value2))) ui.value2 = null;
       if (ui.own && view.seats[view.me]?.stands[ui.own.stand]?.[ui.own.slot]?.cut) ui.own = null;
-      if (view.seats[view.me]?.scannerUsed) ui.scanner = false;
     }
+    if (ui.equip && !equipUsable(view, ui.equip.id)) ui.equip = null;
 
     latest = view;
     refreshHost();

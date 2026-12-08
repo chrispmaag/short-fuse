@@ -229,14 +229,16 @@ describe('R-scanner', () => {
     expect(mid.pending).toEqual({ kind: 'scannerCut', chooser: 1, actor: 0, options: [ref(1, 1, 1), ref(1, 1, 2)], value: 9 });
     expect(mid.current).toBe(0);
     expect(mid.turn).toBe(1);
-    // My wire is already cut; the target waits for the choice.
-    expect(mid.players[0].stands[1].cut).toEqual([false, true, false]);
+    // Nothing is cut until the teammate chooses (R-detectors).
+    expect(mid.players[0].stands[1].cut).toEqual([false, false, false]);
     expect(mid.players[1].stands[1].cut).toEqual([false, false, false, false]);
     expect(code(act(mid, { type: 'choose', player: 0, option: 0 }))).toBe('NOT_YOUR_TURN');
     expect(code(act(mid, { type: 'dualCut', player: 0, targets: [ref(1, 0, 0)], value: 1 }))).toBe('PENDING_CHOICE');
     expect(code(act(mid, { type: 'dualCut', player: 1, targets: [ref(0, 0, 0)], value: 1 }))).toBe('PENDING_CHOICE');
     expect(code(act(mid, { type: 'soloCut', player: 1, value: 9 }))).toBe('PENDING_CHOICE');
-    expect(code(act(mid, { type: 'choose', player: 1, option: 2 as 0 }))).toBe('BAD_REF');
+    expect(code(act(mid, { type: 'choose', player: 1, option: 2 }))).toBe('BAD_REF');
+    expect(code(act(mid, { type: 'choose', player: 1, option: -1 }))).toBe('BAD_REF');
+    expect(code(act(mid, { type: 'choose', player: 1, option: 0.5 }))).toBe('BAD_REF');
     expect(legalIntents(mid, 1)).toEqual([
       { type: 'choose', option: 0 },
       { type: 'choose', option: 1 },
@@ -245,6 +247,7 @@ describe('R-scanner', () => {
     const after = ok(act(mid, { type: 'choose', player: 1, option: 1 }));
     expect(after.pending).toBeNull();
     expect(after.players[1].stands[1].cut).toEqual([false, false, true, false]);
+    expect(after.players[0].stands[1].cut).toEqual([false, true, false]);
     expect(after.current).toBe(1);
     expect(after.turn).toBe(2);
     expect(lastLog(after)).toMatchObject({ type: 'dualCut', success: true, cutTarget: ref(1, 1, 2), cutOwn: ref(0, 1, 1) });

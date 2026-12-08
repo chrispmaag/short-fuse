@@ -26,10 +26,11 @@ function dealOrderSizes(s: GameState): number[] {
 describe('Setup validation and presets', () => {
   it('R-presets the four presets exist with the documented setups', () => {
     expect(PRESETS.map((p) => p.id)).toEqual(PRESET_IDS);
-    expect(setupOf('training')).toEqual({ blueMax: 6, red: { inPlay: 0, drawn: 0 }, yellow: { inPlay: 0, drawn: 0 } });
-    expect(setupOf('standard')).toEqual({ blueMax: 12, red: { inPlay: 1, drawn: 1 }, yellow: { inPlay: 2, drawn: 2 } });
-    expect(setupOf('tricky')).toEqual({ blueMax: 12, red: { inPlay: 1, drawn: 2 }, yellow: { inPlay: 2, drawn: 3 } });
-    expect(setupOf('hard')).toEqual({ blueMax: 12, red: { inPlay: 2, drawn: 2 }, yellow: { inPlay: 4, drawn: 4 } });
+    expect({ ...setupOf('training'), equipment: undefined }).toEqual({ blueMax: 6, red: { inPlay: 0, drawn: 0 }, yellow: { inPlay: 0, drawn: 0 }, equipment: undefined });
+    expect(setupOf('training').equipment ?? false).toBe(false);
+    expect(setupOf('standard')).toEqual({ blueMax: 12, red: { inPlay: 1, drawn: 1 }, yellow: { inPlay: 2, drawn: 2 }, equipment: true });
+    expect(setupOf('tricky')).toEqual({ blueMax: 12, red: { inPlay: 1, drawn: 2 }, yellow: { inPlay: 2, drawn: 3 }, equipment: true });
+    expect(setupOf('hard')).toEqual({ blueMax: 12, red: { inPlay: 2, drawn: 2 }, yellow: { inPlay: 4, drawn: 4 }, equipment: true });
   });
 
   it('R-setup-valid every preset is valid', () => {

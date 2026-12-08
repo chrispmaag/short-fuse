@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { decideAI } from '../../src/engine/ai';
+import { legalIntents } from '../../src/engine/game';
 import { makeRng } from '../../src/engine/rng';
 import { projectView } from '../../src/engine/view';
 import { wireValue } from '../../src/engine/types';
@@ -205,7 +206,8 @@ describe('protocol sanitizing', () => {
       null,
       'dualCut',
       { type: 'nope' },
-      { type: 'choose', option: 2 },
+      { type: 'choose', option: -1 },
+      { type: 'choose', option: 1.5 },
       { type: 'choose', option: '0' },
       { type: 'soloCut', value: 'red' },
       { type: 'soloCut', value: NaN },
@@ -213,11 +215,56 @@ describe('protocol sanitizing', () => {
       { type: 'dualCut', targets: 'x', value: 1 },
       { type: 'dualCut', targets: [{ player: 1, stand: 0 }], value: 1 },
       { type: 'dualCut', targets: [{ player: 1, stand: 0, slot: 0 }], value: { n: 1 } },
-      { type: 'dualCut', targets: new Array(50).fill({ player: 1, stand: 0, slot: 0 }), value: 1 },
+      { type: 'dualCut', targets: new Array(65).fill({ player: 1, stand: 0, slot: 0 }), value: 1 },
+      { type: 'dualCut', targets: [{ player: 1, stand: 0, slot: 0 }], value: 1, detector: 'laser' },
+      { type: 'dualCut', targets: [{ player: 1, stand: 0, slot: 0 }], value: 1, value2: 'red' },
+      { type: 'useEquipment' },
+      { type: 'useEquipment', use: { id: 'nope' } },
+      { type: 'useEquipment', use: { id: 'markerPen' } },
+      { type: 'useEquipment', use: { id: 'matchTag', at: { stand: 0 } } },
+      { type: 'useEquipment', use: { id: 'wireSwap', give: { stand: 0, slot: 0 } } },
+      { type: 'useEquipment', use: { id: 'recharge', seats: [0, '1'] } },
+      { type: 'useEquipment', use: { id: 'recharge', seats: new Array(9).fill(0) } },
+      { type: 'useEquipment', use: { id: 'teamPing', value: '3' } },
+      { type: 'useEquipment', use: { id: 'handOff' } },
       { type: 'dualCut', targets: [{ player: 1, stand: 0, slot: 0 }], value: 1, own: 'x' },
     ]) {
       expect(sanitizeIntent(bad)).toBeNull();
     }
+  });
+
+  it('accepts the equipment shapes (v2), copying only known fields', () => {
+    const T = [{ player: 1, stand: 0, slot: 0 }];
+    expect(sanitizeIntent({ type: 'choose', option: 7 })).toEqual({ type: 'choose', option: 7 });
+    expect(sanitizeIntent({ type: 'dualCut', targets: T, value: 4, detector: 'sweep', value2: 'yellow', own: { stand: 0, slot: 1 } })).toEqual({
+      type: 'dualCut',
+      targets: T,
+      value: 4,
+      own: { stand: 0, slot: 1 },
+      detector: 'sweep',
+      value2: 'yellow',
+    });
+    const sweep = new Array(30).fill(T[0]);
+    expect(sanitizeIntent({ type: 'dualCut', targets: sweep, value: 4, detector: 'sweep' })).toMatchObject({ detector: 'sweep' });
+    for (const d of ['scanner', 'triple']) expect(sanitizeIntent({ type: 'dualCut', targets: T, value: 4, detector: d })).toMatchObject({ detector: d });
+    const at = { stand: 1, slot: 2 };
+    const uses = [
+      { id: 'mismatchTag', at },
+      { id: 'matchTag', at },
+      { id: 'markerPen', at },
+      { id: 'wireSwap', give: at, with: 1 },
+      { id: 'fuseRewind' },
+      { id: 'shockAbsorber' },
+      { id: 'recharge', seats: [0, 1] },
+      { id: 'teamPing', value: 5 },
+      { id: 'handOff', next: 1 },
+    ];
+    for (const use of uses) {
+      expect(sanitizeIntent({ type: 'useEquipment', player: 1, use: { ...use, junk: 1 } })).toEqual({ type: 'useEquipment', use });
+    }
+    // Detector/probe cards are not standalone uses; ranges are left to the engine.
+    expect(sanitizeIntent({ type: 'useEquipment', use: { id: 'tripleScanner' } })).toBeNull();
+    expect(sanitizeIntent({ type: 'useEquipment', use: { id: 'teamPing', value: 99 } })).toEqual({ type: 'useEquipment', use: { id: 'teamPing', value: 99 } });
   });
 
   it('cleans chat text', () => {
@@ -430,6 +477,69 @@ describe('online table (in-memory transport)', () => {
     throw new Error('no suitable seed found');
   });
 
+  it('equipment (v2): the guest uses an anytime card off-turn and answers a Wire Swap', async () => {
+    const ANYTIME = new Set(['mismatchTag', 'matchTag', 'markerPen', 'fuseRewind', 'recharge', 'teamPing', 'wireSwap']);
+    let offTurn = false;
+    let swapped = false;
+    for (let seed = 1; seed < 60 && !(offTurn && swapped); seed++) {
+      const t = await openTable(seed, ['Gus']);
+      const g = t.guests[0];
+      const players = [t.host, g];
+      t.host.session.start!();
+      await flush();
+      await finishSetup(t.host, players);
+      const rands = players.map((_, i) => makeRng(seed * 10 + i));
+      for (let step = 0; step < 300; step++) {
+        let s = t.host.session.debugState!()!;
+        if (s.phase === 'over') break;
+        const actor = actorOf(s);
+        if (!s.pending && !offTurn && actor === 0) {
+          // The guest uses an anytime card while it is the host's turn.
+          const use = legalIntents(s, 1).find((i) => i.type === 'useEquipment' && ANYTIME.has(i.use.id) && i.use.id !== 'wireSwap');
+          if (use && use.type === 'useEquipment') {
+            expect(await g.session.act(use)).toEqual({ ok: true });
+            await flush();
+            s = t.host.session.debugState!()!;
+            expect(s.equipment!.find((c) => c.id === use.use.id)!.used).toBe(true);
+            expect(s.current).toBe(0);
+            expect(g.view()!.equipment!.find((c) => c.id === use.use.id)!.used).toBe(true);
+            offTurn = true;
+            continue;
+          }
+        }
+        if (!s.pending && !swapped) {
+          const swap = legalIntents(s, 0).find((i) => i.type === 'useEquipment' && i.use.id === 'wireSwap');
+          if (swap) {
+            expect(await t.host.session.act(swap)).toEqual({ ok: true });
+            await flush();
+            s = t.host.session.debugState!()!;
+            expect(s.pending).toMatchObject({ kind: 'swapGive', chooser: 1, actor: 0 });
+            expect(g.view()!.pending).toMatchObject({ kind: 'swapGive', chooser: 1 });
+            expect(await t.host.session.act({ type: 'choose', option: 0 })).toMatchObject({ ok: false, code: 'NOT_YOUR_TURN' });
+            const last = s.pending!.options.length - 1;
+            expect(await g.session.act({ type: 'choose', option: last })).toEqual({ ok: true });
+            await flush();
+            s = t.host.session.debugState!()!;
+            expect(s.pending).toBeNull();
+            const entry = [...s.log].reverse().find((e) => e.type === 'equipment' && e.id === 'wireSwap');
+            expect(entry).toMatchObject({ swap: expect.any(Object) });
+            expectPrivateView(g.view()!);
+            swapped = true;
+            continue;
+          }
+        }
+        const i = players.findIndex((p) => p.session.me === actor);
+        const intent = decideAI(players[i].view()!, rands[i]);
+        expect(intent).not.toBeNull();
+        expect(await players[i].session.act(intent!)).toEqual({ ok: true });
+        await flush();
+      }
+      t.host.session.dispose();
+    }
+    expect(offTurn).toBe(true);
+    expect(swapped).toBe(true);
+  });
+
   it('chat: round trip, host-assigned ids/times, sanitized, history for a late joiner', async () => {
     const t = await openTable(7, []);
     t.host.session.sendChat('  first  ');
@@ -603,6 +713,36 @@ describe('startVsAI', () => {
       expect(cut).toHaveLength(1);
       expect(wireValue(after.players[1].stands[cut[0].stand].wires[cut[0].slot])).toBe(pair.value);
       return;
+    }
+    throw new Error('no suitable seed found');
+  });
+
+  it('the AI answers a Wire Swap addressed to it (v2)', async () => {
+    for (let seed = 1; seed < 200; seed++) {
+      const session = startVsAI({ setup: STD, seed, aiDelayMs: 0 });
+      disposers.push(() => session.dispose());
+      const t = track(session);
+      await finishSetup({ session } as Tracked, [t]);
+      const rand = makeRng(seed);
+      for (let step = 0; step < 300; step++) {
+        await waitFor(() => {
+          const s = session.debugState!()!;
+          return s.phase === 'over' || actorOf(s) === 0;
+        });
+        const s = session.debugState!()!;
+        if (s.phase === 'over') break;
+        const swap = s.pending ? undefined : legalIntents(s, 0).find((i) => i.type === 'useEquipment' && i.use.id === 'wireSwap');
+        if (swap) {
+          expect(await session.act(swap)).toEqual({ ok: true });
+          expect(session.debugState!()!.pending).toMatchObject({ kind: 'swapGive', chooser: 1 });
+          await waitFor(() => session.debugState!()!.pending === null);
+          const entry = [...session.debugState!()!.log].reverse().find((e) => e.type === 'equipment' && e.id === 'wireSwap');
+          expect(entry).toMatchObject({ swap: expect.any(Object) });
+          return;
+        }
+        expect(await session.act(decideAI(t.view()!, rand)!)).toEqual({ ok: true });
+      }
+      session.dispose();
     }
     throw new Error('no suitable seed found');
   });

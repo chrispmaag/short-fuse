@@ -63,7 +63,7 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
   try {
     const saved = JSON.parse(read(SETUP_KEY) ?? 'null') as { preset?: PresetChoice; custom?: SetupConfig } | null;
     if (saved?.preset && (saved.preset === 'custom' || PRESETS.some((p) => p.id === saved.preset))) preset = saved.preset;
-    if (saved?.custom && customSetupError(saved.custom) === null) custom = saved.custom;
+    if (saved?.custom && customSetupError(saved.custom) === null) custom = { ...saved.custom, equipment: saved.custom.equipment ?? true };
   } catch {
     /* ignore bad storage */
   }

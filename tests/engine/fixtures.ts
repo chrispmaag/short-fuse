@@ -1,7 +1,7 @@
 /** Hand-built game states for targeted rule tests. */
 import { createGame } from '../../src/engine/game';
 import { sortKey } from '../../src/engine/setup';
-import type { ColorMarker, GameState, PlayerId, SetupConfig, Wire } from '../../src/engine/types';
+import { EQUIPMENT, type ColorMarker, type EquipmentId, type GameState, type PlayerId, type SetupConfig, type Wire } from '../../src/engine/types';
 
 /** Wire shorthand: 5 → blue 5, 'y3' → yellow kind 3 (sort 3.1), 'r7' → red kind 7 (sort 7.5). */
 export type WireCode = number | `y${number}` | `r${number}`;
@@ -22,6 +22,13 @@ export interface Layout {
   mistakes?: number;
   /** Positions already cut: [player, stand, slot]. */
   cut?: [number, number, number][];
+  /** Equipment cards on the board (unused). */
+  equipment?: EquipmentId[];
+  /**
+   * Unlock these card values: two cut blue wires of each value are put on an
+   * extra stand appended to the LAST seat (so other stand/slot indices are unchanged).
+   */
+  unlock?: number[];
 }
 
 /**
@@ -70,6 +77,13 @@ export function makeState(layout: Layout): GameState {
     setAside: [],
   };
   for (const [p, s, i] of layout.cut ?? []) state.players[p].stands[s].cut[i] = true;
+  state.equipment = (layout.equipment ?? []).map((id) => ({ id, value: EQUIPMENT.find((d) => d.id === id)!.value, used: false }));
+  state.labels = [];
+  state.stabilized = false;
+  if (layout.unlock?.length) {
+    const wires = [...layout.unlock, ...layout.unlock].sort((a, b) => a - b).map((v) => W(v));
+    state.players[n - 1].stands.push({ wires, cut: wires.map(() => true) });
+  }
   return state;
 }
 

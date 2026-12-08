@@ -21,6 +21,8 @@ import {
   SESSION_PLAYERS,
   type ChatMessage,
   type CutValue,
+  type Detector,
+  type EquipmentUse,
   type Intent,
   type OwnRef,
   type PlayerId,
@@ -87,6 +89,43 @@ function sanitizeCutValue(raw: unknown): CutValue | null {
   return raw === 'yellow' || isNum(raw) ? raw : null;
 }
 
+/** Cap on dualCut targets accepted from a peer (a Stand Sweep lists one whole stand). */
+const MAX_TARGETS = 64;
+const DETECTORS: readonly Detector[] = ['scanner', 'triple', 'sweep'];
+/** Cap on Recharge seats accepted from a peer (the card takes 1–2). */
+const MAX_RECHARGE_SEATS = 8;
+
+/** Copies only the parameters of the named card; ranges are left to the engine. */
+function sanitizeEquipmentUse(raw: unknown): EquipmentUse | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  switch (r.id) {
+    case 'mismatchTag':
+    case 'matchTag':
+    case 'markerPen': {
+      const at = sanitizeOwnRef(r.at);
+      return at ? { id: r.id, at } : null;
+    }
+    case 'wireSwap': {
+      const give = sanitizeOwnRef(r.give);
+      return give && isNum(r.with) ? { id: 'wireSwap', give, with: r.with as PlayerId } : null;
+    }
+    case 'fuseRewind':
+    case 'shockAbsorber':
+      return { id: r.id };
+    case 'recharge':
+      return Array.isArray(r.seats) && r.seats.length <= MAX_RECHARGE_SEATS && r.seats.every(isNum)
+        ? { id: 'recharge', seats: r.seats.slice() as PlayerId[] }
+        : null;
+    case 'teamPing':
+      return isNum(r.value) ? { id: 'teamPing', value: r.value } : null;
+    case 'handOff':
+      return isNum(r.next) ? { id: 'handOff', next: r.next as PlayerId } : null;
+    default:
+      return null;
+  }
+}
+
 /**
  * Runtime check + normalisation of an intent arriving from an untrusted peer.
  * Copies only known fields with the right primitive types; returns null if
@@ -103,8 +142,8 @@ export function sanitizeIntent(raw: unknown): Intent | null {
     }
     case 'dualCut': {
       const value = sanitizeCutValue(r.value);
-      // More than 2 targets is invalid anyway; cap the copy (3 still fails validation as BAD_TARGET).
-      if (value === null || !Array.isArray(r.targets) || r.targets.length > 3) return null;
+      // A Stand Sweep names every uncut wire of one stand; cap the copy well above any real stand.
+      if (value === null || !Array.isArray(r.targets) || r.targets.length > MAX_TARGETS) return null;
       const targets = r.targets.map(sanitizeWireRef);
       if (targets.some((t) => t === null)) return null;
       const intent: Intent = { type: 'dualCut', targets: targets as WireRef[], value };
@@ -112,6 +151,15 @@ export function sanitizeIntent(raw: unknown): Intent | null {
         const own = sanitizeOwnRef(r.own);
         if (!own) return null;
         intent.own = own;
+      }
+      if (r.detector !== undefined && r.detector !== null) {
+        if (!DETECTORS.includes(r.detector as Detector)) return null;
+        intent.detector = r.detector as Detector;
+      }
+      if (r.value2 !== undefined && r.value2 !== null) {
+        const value2 = sanitizeCutValue(r.value2);
+        if (value2 === null) return null;
+        intent.value2 = value2;
       }
       return intent;
     }
@@ -122,7 +170,12 @@ export function sanitizeIntent(raw: unknown): Intent | null {
     case 'revealReds':
       return { type: 'revealReds' };
     case 'choose':
-      return r.option === 0 || r.option === 1 ? { type: 'choose', option: r.option } : null;
+      // Any index; the engine rejects one outside pending.options.
+      return Number.isInteger(r.option) && (r.option as number) >= 0 ? { type: 'choose', option: r.option as number } : null;
+    case 'useEquipment': {
+      const use = sanitizeEquipmentUse(r.use);
+      return use ? { type: 'useEquipment', use } : null;
+    }
     default:
       return null;
   }

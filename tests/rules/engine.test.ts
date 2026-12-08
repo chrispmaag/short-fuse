@@ -163,9 +163,16 @@ describe('R-legal legal intents', () => {
           while (s.phase !== 'over') {
             expect(steps++).toBeLessThan(500);
             const p = actor(s);
-            for (const q of seats(n)) if (q !== p) expect(legalIntents(s, q)).toEqual([]);
+            // off-turn seats get no turn actions (anytime equipment at most, R-eq-timing)
+            for (const q of seats(n)) if (q !== p) expect(legalIntents(s, q).filter((i) => i.type !== 'useEquipment')).toEqual([]);
             const intents = legalIntents(s, p);
             expect(intents.length).toBeGreaterThan(0);
+            if (steps % 7 === 0) {
+              for (const q of seats(n)) {
+                if (q === p) continue;
+                for (const i of legalIntents(s, q)) expect(applyAction(s, withPlayer(i, q)).ok, JSON.stringify(i)).toBe(true);
+              }
+            }
             if (steps % 5 === 0) {
               for (const i of intents) {
                 const r = applyAction(s, withPlayer(i, p));
@@ -180,22 +187,26 @@ describe('R-legal legal intents', () => {
     }
   });
 
-  it('R-legal invariants through random play: positions fixed, cuts only grow, tokens never on red, detonator below limit while playing', () => {
+  it('R-legal invariants through random play: positions fixed (except Wire Swap), cuts only grow, tokens never on red, detonator below limit while playing', () => {
     for (const seed of [4, 5, 6, 7]) {
       const start = finishSetup(newGame({ seed, players: 2, preset: 'hard' }));
-      playRandom(start, mulberry32(seed), 500, (prev, _a, next) => {
-        expect(next.players.map((p) => p.stands.map((st) => st.wires))).toEqual(prev.players.map((p) => p.stands.map((st) => st.wires)));
+      playRandom(start, mulberry32(seed), 500, (prev, a, next) => {
+        const swapped = a.type === 'choose' && prev.pending?.kind === 'swapGive';
         expect(cutCount(next)).toBeGreaterThanOrEqual(cutCount(prev));
-        prev.players.forEach((p, pi) =>
-          p.stands.forEach((st, si) => st.cut.forEach((c, i) => c && expect(isCut(next, ref(pi, si, i))).toBe(true))),
-        );
+        if (!swapped) {
+          expect(next.players.map((p) => p.stands.map((st) => st.wires))).toEqual(prev.players.map((p) => p.stands.map((st) => st.wires)));
+          prev.players.forEach((p, pi) =>
+            p.stands.forEach((st, si) => st.cut.forEach((c, i) => c && expect(isCut(next, ref(pi, si, i))).toBe(true))),
+          );
+        }
         for (const t of next.infoTokens) {
           const w = wireAt(next, t.at);
           expect(w.color).not.toBe('red');
           expect(t.value).toBe(w.color === 'yellow' ? 'yellow' : w.sort);
         }
         if (next.phase !== 'over') expect(next.mistakes).toBeLessThan(2);
-        expect(next.mistakes).toBeGreaterThanOrEqual(prev.mistakes);
+        const rewind = a.type === 'useEquipment' && a.use.id === 'fuseRewind';
+        expect(next.mistakes).toBeGreaterThanOrEqual(prev.mistakes - (rewind ? 1 : 0));
       });
     }
   });
@@ -210,7 +221,13 @@ describe('R-ai the AI decides from its view only and plays legally', () => {
       const p = actor(s);
       for (const q of seats(n)) {
         if (q === p) continue;
-        expect(decideAI(deepFreeze(projectView(s, q)), rand)).toBeNull();
+        // off-turn: nothing, or an anytime equipment use that is legal (R-eq-timing)
+        const off = decideAI(deepFreeze(projectView(s, q)), rand);
+        if (off !== null) {
+          expect(off.type).toBe('useEquipment');
+          const r = applyAction(s, withPlayer(off, q));
+          expect(r.ok, `off-turn AI intent ${JSON.stringify(off)} refused: ${r.ok ? '' : r.code}`).toBe(true);
+        }
       }
       const view = deepFreeze(projectView(s, p));
       const intent = decideAI(view, rand);

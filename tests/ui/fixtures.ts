@@ -1,3 +1,4 @@
+import { EQUIPMENT, type EquipmentId } from '../../src/engine/types';
 import type {
   ChatMessage,
   GameSession,
@@ -24,6 +25,7 @@ import { vi, type Mock } from 'vitest';
  * Turn 1: Ada named 2 on Bob's B2 (a 3): wrong → mistakes 1, info token 3 on B2.
  * Turn 2: Bob named 4 on Ada's B2: correct → Ada B2 and Bob B5 cut.
  * Now: turn 3, Ada to play. Ada holds both remaining 4s → solo 4 is legal.
+ * Equipment: Marker Pen (4, unlocked: two 4s are cut) and Triple Scanner (3, locked).
  */
 export const SETUP: SetupConfig = { blueMax: 4, red: { inPlay: 1, drawn: 1 }, yellow: { inPlay: 2, drawn: 2 } };
 
@@ -79,6 +81,12 @@ export function makeView(overrides: Partial<PlayerView> = {}): PlayerView {
     current: 0,
     phase: 'play',
     turn: 3,
+    equipment: [
+      { id: 'markerPen', value: 4, used: false, unlocked: true },
+      { id: 'tripleScanner', value: 3, used: false, unlocked: false },
+    ],
+    labels: [],
+    stabilized: false,
     mistakes: 1,
     mistakeLimit: 2,
     validated: [],
@@ -170,13 +178,20 @@ export type MockHandlers = { [K in keyof TableHandlers]: Mock<TableHandlers[K]> 
 export function makeHandlers(): MockHandlers {
   return {
     clickWire: vi.fn<TableHandlers['clickWire']>(),
-    toggleScanner: vi.fn<TableHandlers['toggleScanner']>(),
+    setDetector: vi.fn<TableHandlers['setDetector']>(),
+    toggleProbe: vi.fn<TableHandlers['toggleProbe']>(),
     pickValue: vi.fn<TableHandlers['pickValue']>(),
+    pickValue2: vi.fn<TableHandlers['pickValue2']>(),
     confirmCut: vi.fn<TableHandlers['confirmCut']>(),
     cancelCut: vi.fn<TableHandlers['cancelCut']>(),
     solo: vi.fn<TableHandlers['solo']>(),
     revealReds: vi.fn<TableHandlers['revealReds']>(),
     choose: vi.fn<TableHandlers['choose']>(),
+    equip: vi.fn<TableHandlers['equip']>(),
+    equipSeat: vi.fn<TableHandlers['equipSeat']>(),
+    equipConfirm: vi.fn<TableHandlers['equipConfirm']>(),
+    equipCancel: vi.fn<TableHandlers['equipCancel']>(),
+    pingValue: vi.fn<TableHandlers['pingValue']>(),
     dismissToast: vi.fn<TableHandlers['dismissToast']>(),
     playAgain: vi.fn<TableHandlers['playAgain']>(),
     backToLobby: vi.fn<TableHandlers['backToLobby']>(),
@@ -286,3 +301,8 @@ export function typeInto(root: ParentNode, testid: string, value: string): void 
 }
 
 export const flush = () => new Promise((r) => setTimeout(r, 0));
+
+/** An equipment card for view.equipment (unlocked and unused unless overridden). */
+export function card(id: EquipmentId, extra: Partial<{ used: boolean; unlocked: boolean }> = {}): PlayerView['equipment'][number] {
+  return { id, value: EQUIPMENT.find((e) => e.id === id)!.value, used: false, unlocked: true, ...extra };
+}

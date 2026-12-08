@@ -160,5 +160,51 @@ export function setupSummary(cfg: SetupConfig): string {
     if (s.drawn === 0 || (s.inPlay === 0 && s.drawn === 0)) return `no ${name}`;
     return s.inPlay === s.drawn ? `${s.inPlay} ${name}` : `${s.inPlay} of ${s.drawn} ${name}`;
   };
-  return `Blue 1–${cfg.blueMax} · ${col('red', cfg.red)} · ${col('yellow', cfg.yellow)}`;
+  return `Blue 1–${cfg.blueMax} · ${col('red', cfg.red)} · ${col('yellow', cfg.yellow)}${cfg.equipment ? ' · equipment' : ''}`;
+}
+
+// ---------------------------------------------------------------------------
+// v2: labels, detectors, last-turn highlight
+// ---------------------------------------------------------------------------
+
+/** Left slots of my adjacent pairs that may carry a new Match (equal) / Mismatch (notEqual) tag (R-labels). */
+export function labelPairs(view: PlayerView, kind: 'equal' | 'notEqual'): OwnRef[] {
+  const out: OwnRef[] = [];
+  const labels = view.labels ?? [];
+  view.seats[view.me]?.stands.forEach((stand, s) => {
+    for (let i = 0; i + 1 < stand.length; i++) {
+      const a = stand[i];
+      const b = stand[i + 1];
+      if (!a.wire || !b.wire || (a.cut && b.cut)) continue;
+      if (labels.some((l) => l.player === view.me && l.stand === s && l.slot === i)) continue;
+      const same = wireValue(a.wire) === wireValue(b.wire);
+      if (same === (kind === 'equal')) out.push({ stand: s, slot: i });
+    }
+  });
+  return out;
+}
+
+/** Uncut wires on one stand of a seat. */
+export function uncutOnStand(view: PlayerView, player: PlayerId, stand: number): WireRef[] {
+  const out: WireRef[] = [];
+  view.seats[player]?.stands[stand]?.forEach((slot, i) => {
+    if (!slot.cut) out.push({ player, stand, slot: i });
+  });
+  return out;
+}
+
+/** Wires touched by the latest dualCut / soloCut / revealReds of ANOTHER seat, unless I have acted since. */
+export function lastTurnRefs(view: PlayerView): WireRef[] {
+  for (let i = view.log.length - 1; i >= 0; i--) {
+    const e = view.log[i];
+    if (e.type === 'end') continue;
+    if (e.player === view.me) return [];
+    if (e.type === 'soloCut' || e.type === 'revealReds') return e.wires;
+    if (e.type === 'dualCut') {
+      if (e.success) return [e.cutTarget, e.cutOwn].filter((r): r is WireRef => !!r);
+      if (e.info) return [e.info.at];
+      return e.red ? e.targets : [];
+    }
+  }
+  return [];
 }

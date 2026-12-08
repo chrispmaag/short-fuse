@@ -15,6 +15,9 @@ import { applyAction, createGame, legalIntents } from '../../src/engine/game';
 import type {
   Action,
   ColorMarker,
+  EquipmentId,
+  EquipmentUse,
+  WireLabel,
   CutValue,
   GameState,
   InfoToken,
@@ -27,7 +30,7 @@ import type {
   Wire,
   WireRef,
 } from '../../src/engine/types';
-import { PRESETS } from '../../src/engine/types';
+import { EQUIPMENT, PRESETS } from '../../src/engine/types';
 
 // ---------------------------------------------------------------------------
 // Independent oracle (R-wires, R-values)
@@ -86,12 +89,32 @@ export interface Fixture {
   setup?: SetupConfig;
   setAside?: string[];
   seed?: number;
+  /** Equipment cards on the board ('id' = unused, '!id' = already used). */
+  equipment?: string[];
+  /**
+   * Blue values to unlock: adds one extra, fully cut stand to the LAST seat holding
+   * two cut copies of each value (existing refs are unaffected).
+   */
+  unlock?: number[];
+  labels?: WireLabel[];
+  stabilized?: boolean;
+}
+
+export function eqValue(id: EquipmentId): number {
+  const d = EQUIPMENT.find((e) => e.id === id);
+  if (!d) throw new Error(`no card ${id}`);
+  return d.value;
 }
 
 /** Build an exact GameState by hand (the engine treats GameState as plain data). */
 export function buildState(f: Fixture): GameState {
   const n = f.stands.length;
-  const players = f.stands.map((standCodes, i) => {
+  const standsIn = f.stands.map((h) => h.map((st) => [...st]));
+  if (f.unlock && f.unlock.length > 0) {
+    const extra = [...f.unlock].sort((a, b) => a - b).flatMap((v) => [`${v}*`, `${v}*`]);
+    standsIn[n - 1] = [...standsIn[n - 1], extra];
+  }
+  const players = standsIn.map((standCodes, i) => {
     const stands = standCodes.map((codes) => {
       const parsed = codes.map(parseWire);
       for (let k = 1; k < parsed.length; k++) {
@@ -141,6 +164,13 @@ export function buildState(f: Fixture): GameState {
     pending: f.pending ?? null,
     outcome: null,
     log: [],
+    equipment: (f.equipment ?? []).map((code) => {
+      const used = code.startsWith('!');
+      const id = (used ? code.slice(1) : code) as EquipmentId;
+      return { id, value: eqValue(id), used };
+    }),
+    labels: (f.labels ?? []).map((l) => ({ ...l })),
+    stabilized: f.stabilized ?? false,
   };
 }
 
@@ -180,9 +210,17 @@ export const dual = (player: number, targets: WireRef[], value: CutValue, own?: 
   value,
   ...(own ? { own } : {}),
 });
+export const useEq = (player: number, use: EquipmentUse | Record<string, unknown>): Action =>
+  ({ type: 'useEquipment', player: player as PlayerId, use } as Action);
+export const detect = (
+  player: number,
+  targets: WireRef[],
+  value: CutValue,
+  extra: { detector?: 'scanner' | 'triple' | 'sweep'; value2?: CutValue; own?: { stand: number; slot: number } } = {},
+): Action => ({ type: 'dualCut', player: player as PlayerId, targets, value, ...extra });
 export const solo = (player: number, value: CutValue): Action => ({ type: 'soloCut', player: player as PlayerId, value });
 export const reveal = (player: number): Action => ({ type: 'revealReds', player: player as PlayerId });
-export const choose = (player: number, option: 0 | 1): Action => ({ type: 'choose', player: player as PlayerId, option });
+export const choose = (player: number, option: number): Action => ({ type: 'choose', player: player as PlayerId, option });
 export const setupInfo = (player: number, stand: number, slot: number): Action => ({
   type: 'setupInfo',
   player: player as PlayerId,

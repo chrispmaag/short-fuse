@@ -29,7 +29,7 @@ export interface LobbyController {
   setup(): SetupConfig | null;
 }
 
-export const DEFAULT_CUSTOM: SetupConfig = { blueMax: 12, red: { inPlay: 1, drawn: 2 }, yellow: { inPlay: 2, drawn: 2 } };
+export const DEFAULT_CUSTOM: SetupConfig = { blueMax: 12, red: { inPlay: 1, drawn: 2 }, yellow: { inPlay: 2, drawn: 2 }, equipment: true };
 
 /** Collapse whitespace, trim and cap at MAX_NAME_LENGTH. May return '' (the host then names the seat). */
 export function sanitizeName(raw: string): string {
@@ -42,7 +42,9 @@ export function normalizeJoinCode(raw: string): string {
 }
 
 function cloneSetup(s: SetupConfig): SetupConfig {
-  return { blueMax: s.blueMax, red: { ...s.red }, yellow: { ...s.yellow } };
+  const out: SetupConfig = { blueMax: s.blueMax, red: { ...s.red }, yellow: { ...s.yellow } };
+  if (s.equipment !== undefined) out.equipment = s.equipment;
+  return out;
 }
 
 export function renderLobby(root: HTMLElement, opts: LobbyOptions, handlers: LobbyHandlers): LobbyController {
@@ -100,6 +102,20 @@ export function renderLobby(root: HTMLElement, opts: LobbyOptions, handlers: Lob
     });
     return h('label', { class: 'num-field', for: id }, h('span', { text: label }), input);
   };
+  const equipInput = h('input', { id: 'custom-equipment', type: 'checkbox', testid: 'custom-equipment' });
+  equipInput.checked = custom.equipment !== false;
+  custom.equipment = equipInput.checked;
+  equipInput.addEventListener('change', () => {
+    custom.equipment = equipInput.checked;
+    refresh();
+    handlers.setupChanged?.(choice, cloneSetup(custom));
+  });
+  const equipField = h(
+    'label',
+    { class: 'check-field', for: 'custom-equipment' },
+    equipInput,
+    h('span', {}, h('strong', { text: 'Equipment cards' }), h('span', { class: 'muted', text: ' · one card per player, unlocked by cutting two wires of its number' })),
+  );
   const customError = h('p', { class: 'form-error', role: 'alert', testid: 'custom-error', id: 'custom-error' });
   const customSummary = h('p', { class: 'muted', testid: 'custom-summary' });
   const customPanel = h(
@@ -115,6 +131,7 @@ export function renderLobby(root: HTMLElement, opts: LobbyOptions, handlers: Lob
       num('custom-yellow-inplay', 'Yellow wires in play (even)', custom.yellow.inPlay, 0, COLORED_KINDS, (n) => (custom.yellow.inPlay = n)),
       num('custom-yellow-drawn', `Yellow markers drawn (0–${COLORED_KINDS})`, custom.yellow.drawn, 0, COLORED_KINDS, (n) => (custom.yellow.drawn = n)),
     ),
+    equipField,
     h('p', { class: 'muted hint', text: 'If fewer wires are in play than markers drawn, the board shows “?” markers: some of those wires were secretly set aside.' }),
     customSummary,
     customError,

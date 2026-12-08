@@ -146,12 +146,13 @@ describe('table rendering', () => {
   });
 
   it('with the scanner on, confirm needs two targets', () => {
-    render(makeView(), { scanner: true, targets: [{ player: 1, stand: 0, slot: 2 }], value: 2 });
-    expect(q(root, 'scanner-toggle')!.getAttribute('aria-pressed')).toBe('true');
+    render(makeView(), { detector: 'scanner', targets: [{ player: 1, stand: 0, slot: 2 }], value: 2 });
+    expect(q(root, 'detector-scanner')!.getAttribute('aria-pressed')).toBe('true');
+    expect(q(root, 'scanner-toggle')!.getAttribute('data-on')).toBe('true');
     expect((q(root, 'confirm-cut') as HTMLButtonElement).disabled).toBe(true);
-    render(makeView(), { scanner: true, targets: [{ player: 1, stand: 0, slot: 2 }, { player: 1, stand: 0, slot: 3 }], value: 2 });
+    render(makeView(), { detector: 'scanner', targets: [{ player: 1, stand: 0, slot: 2 }, { player: 1, stand: 0, slot: 3 }], value: 2 });
     expect((q(root, 'confirm-cut') as HTMLButtonElement).disabled).toBe(false);
-    expect(q(root, 'confirm-cut')!.textContent).toBe('Scan A3 + A4 for 2');
+    expect(q(root, 'confirm-cut')!.textContent).toBe('Dual Scanner A3 + A4 for 2');
   });
 
   it('scanner toggle is hidden once my scanner is used', () => {
@@ -159,6 +160,7 @@ describe('table rendering', () => {
     v.seats[0].scannerUsed = true;
     render(v);
     expect(q(root, 'scanner-toggle')).toBeNull();
+    expect(q(root, 'detector-scanner')).toBeNull();
   });
 
   it('solo buttons appear only for legal values; reveal-reds only when legal', () => {
@@ -213,7 +215,7 @@ describe('table rendering', () => {
     expect(all('button.wire:not(:disabled)')).toHaveLength(0);
 
     const hs = render(makeBobView({ pending }));
-    expect(q(root, 'pending-dialog')!.textContent).toContain('Ada scanned two of your wires naming 1');
+    expect(q(root, 'pending-dialog')!.textContent).toContain('Ada scanned your wires naming 1');
     expect(q(root, 'pending-dialog')!.textContent).toContain('which one to cut');
     q(root, 'choose-1')!.click();
     expect(hs.choose).toHaveBeenCalledWith(1);

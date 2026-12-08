@@ -1,8 +1,9 @@
 /**
  * projectView: the slice of GameState one seat is allowed to know (R-visibility).
  * I see my whole hand, every cut wire, every info token and marker, the log and
- * the public counters. Other seats' uncut wires, the set-aside wires, the seed
+ * the public counters (equipment, tags, Shock Absorber). Other seats' uncut wires, the set-aside wires, the seed
  * and the RNG state are never included until the game is over (`final`).
+ * Wire Swap log entries carry positions only, so they never leak values.
  * Every array/object is copied so a view never aliases engine state.
  */
 import {
@@ -14,25 +15,28 @@ import {
   type PlayerView,
   type SeatView,
 } from './types';
-import { cloneLogEntry, clonePending } from './game';
+import { cloneLogEntry, clonePending, equipmentOf, isUnlocked, labelsOf } from './game';
 import { cloneSetup } from './setup';
 
 /** R-validated: blue values with all copies cut, plus 'yellow' once every in-play yellow is cut. */
 export function validatedValues(state: GameState): CutValue[] {
   const blueCut = new Map<number, number>();
   let yellowCut = 0;
+  let yellowUncut = 0;
   for (const p of state.players) {
     for (const s of p.stands) {
       s.wires.forEach((w, i) => {
-        if (!s.cut[i]) return;
-        if (w.color === 'blue') blueCut.set(w.sort, (blueCut.get(w.sort) ?? 0) + 1);
-        else if (w.color === 'yellow') yellowCut++;
+        if (w.color === 'yellow') {
+          if (s.cut[i]) yellowCut++;
+          else yellowUncut++;
+        } else if (w.color === 'blue' && s.cut[i]) blueCut.set(w.sort, (blueCut.get(w.sort) ?? 0) + 1);
       });
     }
   }
   const out: CutValue[] = [];
   for (let n = 1; n <= state.setup.blueMax; n++) if ((blueCut.get(n) ?? 0) >= BLUE_COPIES) out.push(n);
-  if (state.setup.yellow.inPlay > 0 && yellowCut >= state.setup.yellow.inPlay) out.push('yellow');
+  // Checked against the stands themselves: no yellow wire anywhere may still be uncut.
+  if (state.setup.yellow.inPlay > 0 && yellowUncut === 0 && yellowCut >= state.setup.yellow.inPlay) out.push('yellow');
   return out;
 }
 
@@ -70,6 +74,9 @@ export function projectView(state: GameState, player: PlayerId): PlayerView {
     pending: state.pending ? clonePending(state.pending) : null,
     outcome: state.outcome ? { ...state.outcome } : null,
     log: state.log.map(cloneLogEntry),
+    equipment: equipmentOf(state).map((c) => ({ id: c.id, value: c.value, used: c.used, unlocked: isUnlocked(state, c) })),
+    labels: labelsOf(state).map((l) => ({ ...l })),
+    stabilized: state.stabilized === true,
   };
   if (state.phase === 'over') {
     view.final = {

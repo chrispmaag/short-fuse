@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { playToEnd, viewOf } from './helpers';
+import { playByClicks, playToEnd, suggest, viewOf } from './helpers';
 
 async function lobby(page: Page, query: string, name: string, preset: string): Promise<void> {
   await page.goto(`/?debug=1${query}`);
@@ -27,10 +27,56 @@ test('vs AI teammate: a full Standard game played through the UI reaches an outc
   expect(errors).toEqual([]);
 });
 
+test('equipment row and last-turn outline, then a full Hard game with equipment', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await lobby(page, '&seed=515', 'Dee', 'hard');
+  await page.getByTestId('play-ai').click();
+  await expect(page.getByTestId('phase')).toHaveAttribute('data-phase', /setup|play/);
+
+  // Two cards (one per player), all locked at the start, each with visible text.
+  const cards = page.locator('[data-testid^="equip-"][data-state]');
+  await expect(cards).toHaveCount(2);
+  for (const c of await cards.all()) {
+    await expect(c).toHaveAttribute('data-state', 'locked');
+    expect(((await c.textContent()) ?? '').length).toBeGreaterThan(20);
+  }
+
+  // Play until the AI has made a cut, then its wires are outlined.
+  await expect
+    .poll(
+      async () => {
+        const v = await viewOf(page);
+        const aiCut = v?.log.some(
+          (e) => (e.type === 'dualCut' || e.type === 'soloCut' || e.type === 'revealReds') && e.player === 1,
+        );
+        const last = v?.log[v.log.length - 1];
+        // Stop once the AI cut and nothing of mine has come after it.
+        if (aiCut && last && 'player' in last && last.player === 1) return 'ai-cut';
+        if (v && v.phase !== 'over' && (v.pending ? v.pending.chooser === 0 : v.current === 0)) {
+          const intent = await suggest(page);
+          if (intent) await playByClicks(page, intent);
+        }
+        return v?.phase === 'over' ? 'over' : 'waiting';
+      },
+      { timeout: 60000, intervals: [300] },
+    )
+    .toMatch(/ai-cut|over/);
+  if ((await viewOf(page))!.phase !== 'over') {
+    expect(await page.locator('[data-last="true"]').count()).toBeGreaterThan(0);
+  }
+
+  const result = await playToEnd([page]);
+  await expect(page.getByTestId('outcome')).toHaveAttribute('data-result', result);
+  expect(errors).toEqual([]);
+});
+
 test('vs AI teammate: Training game, then Play again rotates the captain', async ({ page }) => {
   await lobby(page, '&seed=7', 'Bo', 'training');
   await page.getByTestId('play-ai').click();
   const first = (await viewOf(page))!;
+  // Training has no equipment.
+  await expect(page.getByTestId('equip-empty')).toBeVisible();
   await playToEnd([page]);
   await page.getByTestId('play-again').click();
   await expect.poll(async () => (await viewOf(page))?.phase).not.toBe('over');

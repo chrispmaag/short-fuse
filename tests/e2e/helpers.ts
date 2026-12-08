@@ -29,10 +29,55 @@ export async function playByClicks(page: Page, intent: Intent): Promise<void> {
       await page.getByTestId(`wire-${me}-${intent.wire.stand}-${intent.wire.slot}`).click();
       break;
     case 'dualCut': {
-      if (intent.targets.length === 2) await page.getByTestId('scanner-toggle').click();
-      for (const t of intent.targets) await page.getByTestId(`wire-${t.player}-${t.stand}-${t.slot}`).click();
+      const detector = intent.detector ?? (intent.targets.length === 2 ? 'scanner' : undefined);
+      if (detector) await page.getByTestId(`detector-${detector}`).click();
+      if (intent.value2 !== undefined) await page.getByTestId('probe-toggle').click();
+      if (detector === 'sweep') {
+        // Clicking any wire of the stand selects the whole stand.
+        const t = intent.targets[0];
+        await page.getByTestId(`wire-${t.player}-${t.stand}-${t.slot}`).click();
+      } else {
+        for (const t of intent.targets) await page.getByTestId(`wire-${t.player}-${t.stand}-${t.slot}`).click();
+      }
       await page.getByTestId(`cut-value-${intent.value}`).click();
+      if (intent.value2 !== undefined) await page.getByTestId(`cut-value2-${intent.value2}`).click();
       await page.getByTestId('confirm-cut').click();
+      break;
+    }
+    case 'useEquipment': {
+      const u = intent.use;
+      await page.getByTestId(`equip-use-${u.id}`).click();
+      const wire = (r: { stand: number; slot: number }) => page.getByTestId(`wire-${me}-${r.stand}-${r.slot}`).click();
+      switch (u.id) {
+        case 'markerPen':
+        case 'matchTag':
+        case 'mismatchTag':
+          await wire(u.at);
+          break;
+        case 'recharge': {
+          // Panel preselects up to two used scanners: make the selection match exactly.
+          for (const p of [0, 1, 2, 3, 4]) {
+            const btn = page.getByTestId(`equip-seat-${p}`);
+            if ((await btn.count()) === 0) continue;
+            const on = (await btn.getAttribute('aria-pressed')) === 'true';
+            if (on !== u.seats.includes(p as any)) await btn.click();
+          }
+          await page.getByTestId('equip-confirm').click();
+          break;
+        }
+        case 'teamPing':
+          await page.getByTestId(`ping-value-${u.value}`).click();
+          break;
+        case 'handOff':
+          await page.getByTestId(`equip-seat-${u.next}`).click();
+          break;
+        case 'wireSwap':
+          await wire(u.give);
+          await page.getByTestId(`equip-seat-${u.with}`).click();
+          break;
+        default: // fuseRewind, shockAbsorber: one click
+          break;
+      }
       break;
     }
     case 'soloCut':

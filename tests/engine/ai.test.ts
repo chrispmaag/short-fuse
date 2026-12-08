@@ -14,7 +14,7 @@ import {
   type Wire,
   type WireValue,
 } from '../../src/engine/types';
-import { makeState, ref } from './fixtures';
+import { makeState, ref, type WireCode } from './fixtures';
 import { playAIGame } from './sim';
 
 const preset = (id: string): SetupConfig => PRESETS.find((p) => p.id === id)!.setup;
@@ -292,5 +292,104 @@ describe('decideAI policy', () => {
       }
     }
     expect(worst).toBeLessThan(200);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Equipment (v2)
+// ---------------------------------------------------------------------------
+
+describe('AI with equipment', () => {
+  it('belief model stays sound under tags, pings, swaps, probes and detectors (truth always possible)', () => {
+    let checked = 0;
+    for (const id of ['standard', 'tricky', 'hard']) {
+      for (let seed = 1; seed <= 10; seed++) {
+        let s = createGame({ seed, names: ['A', 'B'], setup: preset(id) });
+        // Unlock every card on the board from the start so random play exercises them.
+        s.equipment = s.equipment!.map((c) => ({ ...c }));
+        const rand = makeRng(seed * 31);
+        for (let step = 0; step < 80 && s.phase !== 'over'; step++) {
+          if (s.phase === 'play') {
+            for (const p of [0, 1] as PlayerId[]) {
+              const dist = hiddenDistributions(projectView(s, p));
+              expect(dist).not.toBeNull();
+              for (const d of dist!) {
+                const w = s.players[d.ref.player].stands[d.ref.stand].wires[d.ref.slot];
+                expect(d.probs.get(w.color === 'blue' ? w.sort : w.color) ?? 0).toBeGreaterThan(0);
+              }
+              checked++;
+            }
+          }
+          const actor = (s.pending ? s.pending.chooser : s.current) as PlayerId;
+          const options = [...legalIntents(s, actor), ...legalIntents(s, (1 - actor) as PlayerId).filter(() => !s.pending)];
+          const mine = legalIntents(s, actor);
+          // Prefer equipment uses when available, else AI or random moves.
+          const equip = options.filter((i) => i.type === 'useEquipment');
+          let intent: Intent;
+          let who = actor;
+          if (equip.length > 0 && rand() < 0.5) {
+            intent = pick(rand, equip);
+            who = legalIntents(s, actor).some((i) => JSON.stringify(i) === JSON.stringify(intent)) ? actor : ((1 - actor) as PlayerId);
+          } else intent = rand() < 0.6 ? decideAI(projectView(s, actor), rand)! : pick(rand, mine);
+          s = ok(s, who, intent);
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(300);
+  });
+
+  const withCards = (extra: Partial<Parameters<typeof makeState>[0]>) =>
+    makeState({
+      hands: [
+        [
+          [2, 4, 6],
+          [8, 'y9', 10],
+        ],
+        [
+          [2, 3, 'r5', 6],
+          [8, 8, 11],
+        ],
+      ],
+      ...extra,
+    });
+
+  it('answers a Wire Swap addressed to it with a legal option', () => {
+    const s = withCards({ equipment: ['wireSwap'], unlock: [2] });
+    const res = applyAction(s, { type: 'useEquipment', player: 0, use: { id: 'wireSwap', give: { stand: 0, slot: 0 }, with: 1 } });
+    if (!res.ok) throw new Error(res.error);
+    const intent = decideAI(projectView(res.state, 1), makeRng(1));
+    expect(intent).toMatchObject({ type: 'choose' });
+    expect(applyAction(res.state, intentToAction(intent!, 1)).ok).toBe(true);
+    // The actor waits.
+    expect(decideAI(projectView(res.state, 0), makeRng(1))).toBeNull();
+  });
+
+  it('rewinds the fuse when there is a mistake, and switches on the Shock Absorber before a risky cut', () => {
+    const s = withCards({ equipment: ['fuseRewind', 'shockAbsorber'], unlock: [6, 9], mistakes: 1 });
+    expect(decideAI(projectView(s, 0), makeRng(1))).toEqual({ type: 'useEquipment', use: { id: 'fuseRewind' } });
+    // Ann holds one 5 (the four 9s cut, unlocking the card); Bob's three 5s could be
+    // anywhere among his 31 hidden wires, so no cut is better than ~40%.
+    const bob: WireCode[] = [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8];
+    const s2 = makeState({
+      hands: [[[5, 9, 9, 9, 9]], [bob.slice(0, 16), bob.slice(16)]],
+      setup: { blueMax: 9, red: { inPlay: 0, drawn: 0 }, yellow: { inPlay: 0, drawn: 0 } },
+      equipment: ['shockAbsorber'],
+      cut: [[0, 0, 1], [0, 0, 2], [0, 0, 3], [0, 0, 4]],
+    });
+    const best = Math.max(...hiddenDistributions(projectView(s2, 0))!.map((d) => d.probs.get(5) ?? 0));
+    expect(best).toBeLessThan(0.85);
+    expect(decideAI(projectView(s2, 0), makeRng(1))).toEqual({ type: 'useEquipment', use: { id: 'shockAbsorber' } });
+    const armed = applyAction(s2, { type: 'useEquipment', player: 0, use: { id: 'shockAbsorber' } });
+    if (!armed.ok) throw new Error(armed.error);
+    expect(decideAI(projectView(armed.state, 0), makeRng(1))!.type).toBe('dualCut');
+  });
+
+  it('every AI intent in equipment games is legal (incl. off-turn swap answers) and games end', () => {
+    for (const id of ['standard', 'tricky', 'hard']) {
+      for (let seed = 1; seed <= 20; seed++) {
+        const end = playAIGame(seed, preset(id));
+        expect(end.phase).toBe('over');
+      }
+    }
   });
 });

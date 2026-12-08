@@ -1,51 +1,68 @@
-import type { PlayerView } from '../engine/types';
+import type { PlayerView, WireRef } from '../engine/types';
 import { h } from './dom';
 import { posLabel, seatName, valueLabel, wireText } from './rules';
 import type { TableHandlers } from './state';
 import { wireFace } from './wire';
 
-/** Modal shown ONLY to pending.chooser: pick which scanned wire is cut / gets the info token. */
+function optionButton(view: PlayerView, ref: WireRef, i: number, verb: string, handlers: TableHandlers, busy: boolean): HTMLElement {
+  const wire = view.seats[ref.player]?.stands[ref.stand]?.[ref.slot]?.wire ?? null;
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn choice',
+      testid: `choose-${i}`,
+      disabled: busy,
+      'aria-label': `${verb} your wire ${posLabel(ref)}${wire ? ` (${wireText(wire)})` : ''}`,
+      onclick: () => handlers.choose(i),
+    },
+    wire ? h('span', { class: `wire mini w-${wire.color}`, 'aria-hidden': 'true' }, h('span', { class: 'w-face' }, wireFace(wire))) : null,
+    h('span', { class: 'choice-text' }, h('strong', { text: `${verb} ${posLabel(ref)}` })),
+  );
+}
+
+/**
+ * Modal shown ONLY to pending.chooser for scanner results (scannerCut / scannerInfo):
+ * pick which matching wire is cut, or which wire gets the info token.
+ * Wire Swap (swapGive) uses the non-modal renderSwapPanel instead.
+ */
 export function renderPendingDialog(view: PlayerView, handlers: TableHandlers, busy: boolean): HTMLElement | null {
   const p = view.pending;
-  if (!p || p.chooser !== view.me || view.phase === 'over') return null;
+  if (!p || p.chooser !== view.me || view.phase === 'over' || p.kind === 'swapGive') return null;
   const actor = seatName(view, p.actor);
   const isCut = p.kind === 'scannerCut';
-  const value = valueLabel(p.value);
-  const title = isCut ? 'Both wires match!' : 'Neither wire matches';
+  const value = p.value2 !== undefined ? `${valueLabel(p.value)} or ${valueLabel(p.value2)}` : valueLabel(p.value);
+  const n = p.options.length;
+  const title = isCut ? `${n === 2 ? 'Both' : `${n}`} wires match!` : 'No wire matches';
   const body = isCut
-    ? `${actor} scanned two of your wires naming ${value}, and both are ${value}. Choose which one to cut.`
-    : `${actor} scanned two of your wires naming ${value}, and neither is ${value}. Choose which one gets the info token (it will show that wire's true value).`;
-
-  const options = p.options.map((ref, i) => {
-    const slot = view.seats[ref.player]?.stands[ref.stand]?.[ref.slot];
-    const wire = slot?.wire ?? null;
-    const verb = isCut ? 'Cut' : 'Put token on';
-    return h(
-      'button',
-      {
-        type: 'button',
-        class: 'btn choice',
-        testid: `choose-${i}`,
-        disabled: busy,
-        'aria-label': `${verb} your wire ${posLabel(ref)}${wire ? ` (${wireText(wire)})` : ''}`,
-        onclick: () => handlers.choose(i as 0 | 1),
-      },
-      wire ? h('span', { class: `wire mini w-${wire.color}`, 'aria-hidden': 'true' }, h('span', { class: 'w-face' }, wireFace(wire))) : null,
-      h('span', { class: 'choice-text' }, h('strong', { text: `${verb} ${posLabel(ref)}` })),
-    );
-  });
+    ? `${actor} scanned your wires naming ${value}, and ${n === 2 ? 'both' : `${n} of them`} match. Choose which one to cut.`
+    : `${actor} scanned your wires naming ${value}, and none of them match. Choose which one gets the info token (it will show that wire's true value).`;
 
   return h(
     'div',
-    { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'pending-title', 'aria-describedby': 'pending-body', testid: 'pending-dialog' },
+    { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'pending-title', 'aria-describedby': 'pending-body', testid: 'pending-dialog', 'data-kind': p.kind },
     h(
       'div',
       { class: 'dialog' },
-      h('p', { class: 'dialog-kicker', text: 'Dual Scanner' }),
+      h('p', { class: 'dialog-kicker', text: 'Scanner result' }),
       h('h2', { id: 'pending-title', text: title }),
       h('p', { id: 'pending-body', text: body }),
-      h('div', { class: 'choice-row' }, options),
+      h('div', { class: 'choice-row' }, p.options.map((ref, i) => optionButton(view, ref, i, isCut ? 'Cut' : 'Put token on', handlers, busy))),
     ),
+  );
+}
+
+/** Non-modal Wire Swap prompt: the chooser may click a highlighted wire on the table or a button here. */
+export function renderSwapPanel(view: PlayerView, handlers: TableHandlers, busy: boolean): HTMLElement | null {
+  const p = view.pending;
+  if (!p || p.kind !== 'swapGive' || p.chooser !== view.me || view.phase === 'over') return null;
+  return h(
+    'div',
+    { class: 'swap-panel', role: 'group', 'aria-labelledby': 'swap-title', testid: 'pending-dialog', 'data-kind': 'swapGive' },
+    h('p', { class: 'dialog-kicker', text: 'Wire Swap' }),
+    h('h2', { id: 'swap-title', text: `${seatName(view, p.actor)} wants to swap` }),
+    h('p', { text: 'Pick one of your uncut wires to give: click it on your stand, or use a button below. You will receive one of their wires.' }),
+    h('div', { class: 'choice-row choice-row-wrap' }, p.options.map((ref, i) => optionButton(view, ref, i, 'Give', handlers, busy))),
   );
 }
 

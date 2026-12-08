@@ -43,9 +43,8 @@ describe('R-scanner outcomes', () => {
     const targets = [ref(1, 0, 1), ref(1, 0, 2)];
     const s = act(table(BOTH), dual(0, targets, 5));
     expect(s.pending).toEqual({ kind: 'scannerCut', chooser: 1, actor: 0, options: targets, value: 5 });
-    // neither target is cut before the choice (the actor's own wire may already be)
-    expect(isCut(s, ref(1, 0, 1)) || isCut(s, ref(1, 0, 2))).toBe(false);
-    expect(cutCount(s)).toBeLessThanOrEqual(1);
+    // nothing is cut before the choice: the actor's wire is cut once it resolves (R-detectors)
+    expect(cutCount(s)).toBe(0);
     expect(s.players[0].scannerUsed).toBe(true);
     expect(s.phase).toBe('play');
     const done = act(s, choose(1, 1));

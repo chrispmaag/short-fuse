@@ -293,6 +293,12 @@ export interface PendingChoice {
   value: CutValue;
   /** Second value named with the Either-Or Probe, if any. */
   value2?: CutValue;
+  /**
+   * Additive (engineer): the actor's own wire held over the choice.
+   * scannerCut – the `own` the actor named (if any), used if it has the chosen wire's value.
+   * swapGive   – the actor's wire being given (always set).
+   */
+  own?: OwnRef;
 }
 
 export type LogEntry =

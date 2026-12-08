@@ -710,6 +710,7 @@ input:focus-visible {
   justify-content: start;
 }
 .cell {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -1219,6 +1220,195 @@ input:focus-visible {
   cursor: pointer;
   min-width: 32px;
   min-height: 32px;
+}
+
+/* ---------------------------------------------------------------- v2: last turn, labels, equipment */
+
+/* Soft ring on what the other seat's last turn touched (distinct from the amber selection). */
+.wire.is-lastturn {
+  outline: 2px solid rgba(160, 230, 255, 0.75);
+  outline-offset: 3px;
+  box-shadow: 0 0 14px rgba(124, 196, 255, 0.45);
+}
+.wire.is-lastturn.is-cut {
+  filter: saturate(0.85) brightness(0.92);
+}
+
+/* Match / mismatch tag sitting between a wire and its right neighbour. */
+.wire-label {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translate(calc(50% + clamp(1px, 0.4vw, 3px)), -50%);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 3px;
+  border-radius: 5px;
+  font-size: 0.8rem;
+  font-weight: 900;
+  line-height: 1;
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.label-equal {
+  background: var(--good);
+  color: #062016;
+}
+.label-notEqual {
+  background: #c79bff;
+  color: #1c0d33;
+}
+
+.badge-shield {
+  grid-column: 1 / -1;
+  color: var(--good);
+  border-color: var(--good);
+}
+.detonator.is-shielded .det-track {
+  border-color: var(--good);
+  box-shadow: 0 0 10px rgba(61, 220, 151, 0.35);
+}
+
+.alias {
+  display: inline-flex;
+}
+
+.equipment {
+  display: grid;
+  gap: 6px;
+}
+.equip-title {
+  text-transform: uppercase;
+  font-size: 0.75rem;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+.equip-row {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.equip-card {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #1f2b23, #16201b);
+  border: 1px solid #2f5a44;
+}
+.equip-card.state-locked {
+  background: var(--panel);
+  border-color: var(--line);
+  border-style: dashed;
+}
+.equip-card.state-used {
+  opacity: 0.55;
+  background: var(--bg-2);
+  border-color: var(--line);
+}
+.equip-card.is-armed {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.equip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.equip-value {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--blue);
+  color: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 800;
+  font-size: 0.8rem;
+}
+.equip-name {
+  font-size: 0.92rem;
+}
+.equip-state {
+  margin-left: auto;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.equip-state.state-ready {
+  color: var(--good);
+}
+.equip-timing {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--focus);
+}
+.equip-text {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.equip-use {
+  justify-self: start;
+}
+.equip-use.is-on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.equip-panel,
+.swap-panel {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: #1d1a12;
+}
+.swap-panel {
+  border-color: var(--focus);
+  background: #12233b;
+}
+.swap-panel h2 {
+  font-size: 1rem;
+}
+.equip-panel-title {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.seat-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.seat-pick.is-on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.choice-row-wrap .choice {
+  flex: 0 1 auto;
+}
+.check-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0 4px;
+  font-size: 0.88rem;
+}
+.check-field input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
 }
 
 /* ---------------------------------------------------------------- small screens */

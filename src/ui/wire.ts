@@ -17,6 +17,8 @@ export interface WireTileOptions {
   option?: boolean;
   /** Became cut in the latest update: play the cut animation once. */
   justCut?: boolean;
+  /** Touched by the other seat's latest turn (soft outline). */
+  last?: boolean;
   onClick?: (ref: WireRef) => void;
 }
 
@@ -24,13 +26,14 @@ export interface WireTileOptions {
 export const COLOR_GLYPH: Record<'yellow' | 'red', string> = { yellow: '◆', red: '▲' };
 export const COLOR_LETTER: Record<'yellow' | 'red', string> = { yellow: 'Y', red: 'R' };
 
-export function wireAriaLabel(o: Pick<WireTileOptions, 'ref' | 'wire' | 'cut' | 'mine' | 'tokens' | 'selected' | 'revealed'>): string {
+export function wireAriaLabel(o: Pick<WireTileOptions, 'ref' | 'wire' | 'cut' | 'mine' | 'tokens' | 'selected' | 'revealed' | 'last'>): string {
   const parts = [`${o.mine ? 'Your' : 'Teammate'} wire ${posLabel(o.ref)}`];
   if (o.cut) parts.push('cut');
   else if (o.revealed) parts.push('revealed');
   parts.push(o.wire ? wireText(o.wire) : 'hidden');
   for (const t of o.tokens ?? []) parts.push(`info token ${valueLabel(t.value)}`);
   if (o.selected) parts.push('selected');
+  if (o.last) parts.push('changed last turn');
   return parts.join(', ');
 }
 
@@ -51,12 +54,14 @@ export function renderWireTile(o: WireTileOptions): HTMLButtonElement {
   if (o.option) cls.push('is-option');
   if (o.justCut) cls.push('just-cut');
   if (o.clickable) cls.push('is-clickable');
+  if (o.last) cls.push('is-lastturn');
 
   const btn = h('button', {
     type: 'button',
     class: cls.join(' '),
     testid: `wire-${o.ref.player}-${o.ref.stand}-${o.ref.slot}`,
     'data-cut': o.cut ? 'true' : 'false',
+    'data-last': o.last ? 'true' : undefined,
     'data-color': o.wire?.color,
     'data-value': o.wire ? valueLabel(wireValue(o.wire)) : undefined,
     'aria-label': wireAriaLabel(o),
