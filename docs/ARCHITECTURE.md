@@ -51,6 +51,49 @@ These settle the edge cases the source rules leave open. The Rule Checker writes
 12. **Visibility.** I see my own hand, every cut wire, every info token, every marker, the log, mistakes, the captain, the current seat and any pending choice. I never see another seat's uncut wires or the set-aside wires, until the game is over.
 13. **Play again.** The captain passes to the next seat clockwise.
 
+### Equipment (v2). Card names and text are our own (see `EQUIPMENT` in types.ts).
+14. **R-equipment.** If `setup.equipment` is set, draw `playerCount` distinct cards at random, after the deal, from `EQUIPMENT` with `value ≤ blueMax`. If fewer are eligible, draw all of them. Training has no equipment. Custom has a toggle, on by default.
+   - A card **unlocks** once at least 2 blue wires of its value have been cut, in any way. Each card is used once (`used = true`).
+   - Cards can't be used in phase `setup`, during a pending choice, or once the game is over.
+   - `anytime` cards can be used by any seat, even off-turn, and don't end the turn.
+   - `yourTurn` and `startOfTurn` cards can only be used by the current seat.
+   - Error codes: an unknown card or one not on the board → `NO_SUCH_EQUIPMENT`; not unlocked → `EQUIPMENT_LOCKED`; already used → `EQUIPMENT_USED`; bad parameters → `BAD_EQUIPMENT_USE`; wrong seat or timing → `NOT_YOUR_TURN`.
+15. **R-detectors** (generalises R-scanner). A dual cut may name one detector.
+   - Detector types:
+     - `scanner`: 2 targets; uses the seat's Dual Scanner.
+     - `triple`: exactly 3 targets; uses the Triple Scanner card.
+     - `sweep`: the targets must be exactly every uncut wire of ONE stand of one teammate (at least 1); uses the Stand Sweep card.
+   - With no `detector`: 1 target is a plain cut, and 2 targets means `scanner`, for backwards compatibility.
+   - Targets are always distinct, uncut, and on one other seat. `triple` and `sweep` forbid `'yellow'` in any named value.
+   - `value2` uses the Either-Or Probe card. The actor must hold both values, `value2 ≠ value`, and it can be combined with any detector.
+   - Every card or scanner involved is consumed whatever the outcome.
+   - **Resolution:** a target *matches* if its true value is `value` or `value2`.
+     - **1 match:** cut it, plus one of the actor's wires of that matched value. If `own` is given, it must have that value; otherwise use the leftmost.
+     - **2 or more matches:** `pending = scannerCut` over the matching refs, and the teammate picks. The actor's wire (of the chosen wire's value) is cut once the choice resolves.
+     - **0 matches, Shock Absorber active:** no mistake and no explosion. If exactly 1 target is not red, it gets an info token automatically. If 2 or more are not red, `pending = scannerInfo` over the non-red targets. If all targets are red, nothing happens and red wires stay uncut.
+     - **0 matches, single target, no Shock Absorber:** red explodes (`'red'`); otherwise `mistakes + 1` and an info token, with the limit check.
+     - **0 matches, multiple targets, no Shock Absorber:** `mistakes + 1`, and at the limit the game is lost (`'detonator'`). Otherwise, if no target is non-red, the bomb explodes (`'red'`); if exactly 1 is non-red, it gets the token automatically; if 2 or more are, `pending = scannerInfo` over them.
+16. **Labels.** `matchTag` and `mismatchTag` take `at` = the left wire of a pair (`slot`, `slot + 1`) on one of the user's OWN stands. At most one of the two may be cut. Match needs equal values; mismatch needs different values. Yellow equals yellow and red equals red. The same pair can't carry two labels. Labels are public.
+17. **Card specifics.**
+   - **markerPen:** an info token on one of your own uncut blue wires.
+   - **fuseRewind:** needs `mistakes ≥ 1`; subtracts 1.
+   - **recharge:** 1 or 2 distinct seats whose `scannerUsed` is true; resets them.
+   - **teamPing:** a value from 1 to `blueMax`. `answers[seat][stand]` says whether that stand has an uncut blue wire of that value. The answers are public in the log.
+   - **shockAbsorber:** current seat, before its action, and not already active. Sets `stabilized`, which clears when the turn passes.
+   - **handOff:** current seat. `next` must be another seat with uncut wires. The actor takes no action; the turn passes to `next` (`turn + 1`) and play continues clockwise from there.
+18. **wireSwap.**
+   - The actor gives one uncut wire of their own (`give`) to seat `with`, which must be another seat with uncut wires. This sets `pending = swapGive` with `chooser = with` and `options` = every uncut wire in `with`'s hand.
+   - On `choose`, the two wires trade places. Each incoming wire is inserted, in sort order, into the stand the outgoing wire left; among equal sort keys it goes after the last equal one.
+   - Info tokens and labels on the two moved wires are removed. Every other token or label on the affected stands follows its wire to the wire's new slot. A label whose two wires are no longer adjacent is removed.
+   - The log entry records positions only, never values.
+   - It doesn't end anyone's turn.
+19. **AI.**
+   - It must answer `swapGive` and every other pending choice.
+   - Using equipment is optional, but the AI must never get stuck. Sensible uses: `fuseRewind` when `mistakes ≥ 1`; `shockAbsorber` before an uncertain cut; detectors or the probe when they raise the success chance.
+
+## Last-turn highlight (UI)
+After another seat's turn, the UI lightly outlines what that turn did. That means the wires it cut (from the latest `dualCut`, `soloCut` or `revealReds` entry by another seat: `cutTarget`, `cutOwn` or `wires`), or the wire that got the info token on a miss. The outline clears once I act.
+
 ## UI test hooks (the e2e tests rely on these `data-testid`s)
 - Lobby: `name-input`, `preset-<id>` (radio or button for each preset id, plus `preset-custom`), `play-ai`, `host-online`, `join-code-input`, `join-btn`.
 - Waiting room: `share-link` (text contains the full join URL), `start-btn`.
