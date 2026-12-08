@@ -91,6 +91,16 @@ These settle the edge cases the source rules leave open. The Rule Checker writes
    - It must answer `swapGive` and every other pending choice.
    - Using equipment is optional, but the AI must never get stuck. Sensible uses: `fuseRewind` when `mistakes ≥ 1`; `shockAbsorber` before an uncertain cut; detectors or the probe when they raise the success chance.
 
+20. **R-reveal-choice (user request).** On every successful dual cut, the actor chooses which of their own matching wires to reveal. Revealing a particular position gives the teammate a hint. This applies to plain cuts, all detectors, and the probe.
+   - Once the matched value M is known (after any `scannerCut` choice), take the actor's uncut wires of value M:
+     - If `own` was given and is one of them, cut it. No prompt.
+     - Otherwise, if there is exactly one, cut it automatically.
+     - Otherwise, set `pending = ownCut`, with `chooser = actor = the active seat`, `options` = those wires (as WireRefs on the actor's seat, in stand/slot order) and `value = M`. The target wire is already cut at this point.
+     - On `choose`, cut the chosen wire and fill `cutOwn` on the log entry. Then run the normal win check and turn pass (R-turn).
+   - **Privacy:** `projectView` gives every seat except the chooser `options: []` for `ownCut`, because those positions are secret. Other seats see only "X is choosing which wire to reveal".
+   - The legacy "leftmost" default no longer applies. A given `own` whose value is not M is ignored, and the rules above apply.
+   - **AI:** it may pass `own` up front, or answer `ownCut` with a sensible pick. It must answer an `ownCut` addressed to it.
+
 ## Last-turn highlight (UI)
 After another seat's turn, the UI lightly outlines what that turn did. That means the wires it cut (from the latest `dualCut`, `soloCut` or `revealReds` entry by another seat: `cutTarget`, `cutOwn` or `wires`), or the wire that got the info token on a miss. The outline clears once I act.
 

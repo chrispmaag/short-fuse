@@ -283,13 +283,16 @@ export interface PendingChoice {
    * scannerCut  – 2+ targets matched: chooser picks which one is cut.
    * scannerInfo – no target matched: chooser picks which non-red target gets the info token.
    * swapGive    – Wire Swap: chooser (the teammate) picks which of their uncut wires to give.
+   * ownCut      – R-reveal-choice: a dual cut succeeded and the ACTOR (chooser = actor) holds
+   *               2+ uncut wires of the matched value; they pick which one to reveal.
+   *               In every other seat's view `options` is [] (positions are private).
    */
-  kind: 'scannerCut' | 'scannerInfo' | 'swapGive';
+  kind: 'scannerCut' | 'scannerInfo' | 'swapGive' | 'ownCut';
   chooser: PlayerId;
   actor: PlayerId;
   /** The refs the chooser picks from (choose.option indexes this array). */
   options: WireRef[];
-  /** The value named (scannerCut/scannerInfo). For swapGive: unused (0). */
+  /** The value named (scannerCut/scannerInfo); the matched value (ownCut). For swapGive: unused (0). */
   value: CutValue;
   /** Second value named with the Either-Or Probe, if any. */
   value2?: CutValue;
