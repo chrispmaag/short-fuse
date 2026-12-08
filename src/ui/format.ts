@@ -132,6 +132,13 @@ export function logSentence(view: PlayerView, e: LogEntry): string {
 }
 
 /** Text of the turn indicator. */
+/** True when this seat must act now: its turn, or a pending choice addressed to it. */
+export function isMyMove(view: PlayerView): boolean {
+  if (view.phase === 'over') return false;
+  if (view.pending) return view.pending.chooser === view.me;
+  return view.current === view.me;
+}
+
 export function turnText(view: PlayerView): string {
   if (view.phase === 'over') return outcomeTitle(view.outcome);
   if (view.pending) {

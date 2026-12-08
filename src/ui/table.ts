@@ -3,7 +3,7 @@ import { cutReady, pickerValues, targetsComplete, value2Options } from './cut';
 import { renderPendingDialog, renderSwapPanel, renderToast } from './dialogs';
 import { detectorAvailable, equipUsable, renderEquipPanel, renderEquipmentRow } from './equipment';
 import { append, clear, h } from './dom';
-import { logSentence, outcomeDetail, outcomeTitle, phaseLabel, turnText } from './format';
+import { isMyMove, logSentence, outcomeDetail, outcomeTitle, phaseLabel, turnText } from './format';
 import {
   STAND_LETTERS,
   canPlaceSetupToken,
@@ -35,12 +35,14 @@ export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, ha
   clear(root);
   const mate = teammateOf(view);
   const myTurn = view.current === view.me && view.phase !== 'over';
+  const myMove = isMyMove(view);
   const last = new Set(view.phase === 'over' ? [] : lastTurnRefs(view).map(refKey));
   const table = h('div', {
-    class: `table phase-${view.phase}${myTurn ? ' is-my-turn' : ''}`,
+    class: `table phase-${view.phase}${myTurn ? ' is-my-turn' : ''}${myMove ? ' is-my-move' : ''}`,
     testid: 'table',
     'data-phase': view.phase,
     'data-my-turn': myTurn ? 'true' : 'false',
+    'data-my-move': myMove ? 'true' : 'false',
   });
 
   append(table, [
@@ -65,20 +67,25 @@ export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, ha
 // ---------------------------------------------------------------------------
 
 function renderHud(view: PlayerView): HTMLElement {
-  const myTurn = view.current === view.me && view.phase !== 'over';
-  const pendingMine = view.pending?.chooser === view.me;
+  const mine = isMyMove(view);
   return h(
     'header',
-    { class: 'hud' },
+    { class: `hud${mine ? ' is-mine' : ''}`, testid: 'hud' },
     h('span', { class: `phase-chip phase-${view.phase}`, testid: 'phase', 'data-phase': view.phase, text: phaseLabel(view) }),
-    h('div', {
-      class: `turn-indicator${(myTurn && !view.pending) || pendingMine ? ' is-mine' : ''}`,
-      testid: 'turn-indicator',
-      'data-current': view.current,
-      role: 'status',
-      'aria-live': 'polite',
-      text: turnText(view),
-    }),
+    h(
+      'div',
+      { class: 'turn-wrap' },
+      mine ? h('span', { class: 'your-move-pill', testid: 'your-move-pill', 'aria-hidden': 'true', text: '▶ YOUR MOVE' }) : null,
+      h('div', {
+        class: `turn-indicator${mine ? ' is-mine' : ''}`,
+        testid: 'turn-indicator',
+        'data-current': view.current,
+        'data-mine': mine ? 'true' : 'false',
+        role: 'status',
+        'aria-live': 'polite',
+        text: turnText(view),
+      }),
+    ),
     renderDetonator(view),
   );
 }
@@ -221,7 +228,7 @@ function renderSeat(view: PlayerView, p: PlayerId, pos: 'top' | 'bottom', ui: Ui
   return h(
     'section',
     {
-      class: `seat seat-${pos}${mine ? ' is-me' : ''}${isCurrent ? ' is-current' : ''}`,
+      class: `seat seat-${pos}${mine ? ' is-me' : ''}${isCurrent ? ' is-current' : ''}${mine && isMyMove(view) ? ' is-acting' : ''}`,
       testid: `seat-${p}`,
       'aria-label': mine ? 'Your stands' : `${name}'s stands`,
     },

@@ -6,6 +6,11 @@ import { captureFocus, clear, h, restoreFocus } from './dom';
 import { canPlaceSetupToken, heldValues, isMyPlayTurn, labelPairs, refKey, sameRef, uncutOnStand } from './rules';
 import { clearSelection, createUiState, targetsNeeded, type TableHandlers, type UiState } from './state';
 import { renderLog, renderTable } from './table';
+import { isMyMove } from './format';
+
+/** How long the "Your turn" pop-up stays on screen. */
+export const TURN_BANNER_MS = 1600;
+const BASE_TITLE = 'Short Fuse';
 
 export interface GameCallbacks {
   backToLobby(): void;
@@ -52,6 +57,7 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
   let prevCut: Set<string> | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  let bannerTimer: ReturnType<typeof setTimeout> | undefined;
 
   clear(root);
   const main = h('div', { class: 'game-main' });
@@ -59,6 +65,17 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
   const chatHost = h('div', { class: 'chat-host' });
   root.appendChild(h('div', { class: 'game', testid: 'game' }, main, h('aside', { class: 'game-side', 'aria-label': 'Log and chat' }, logHost, chatHost)));
   const unmountChat = mountChat(chatHost, session);
+  // Lives outside `main` so table re-renders don't remove it mid-animation.
+  const bannerHost = h('div', { class: 'turn-banner-host' });
+  root.appendChild(bannerHost);
+
+  /** Brief, non-blocking "Your turn" pop-up (clicks pass through it). */
+  const flashTurnBanner = (text: string) => {
+    clear(bannerHost);
+    clearTimeout(bannerTimer);
+    bannerHost.appendChild(h('div', { class: 'turn-banner', testid: 'your-turn-banner', role: 'status', 'aria-live': 'assertive', text }));
+    bannerTimer = setTimeout(() => clear(bannerHost), TURN_BANNER_MS);
+  };
 
   const render = () => {
     if (disposed) return;
@@ -286,6 +303,14 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
 
   const unsubView = session.subscribe((view) => {
     const prev = latest;
+    // Your-move cues: pop-up when the move passes TO me, and a tab-title marker
+    // so it is visible even from another tab.
+    const nowMine = isMyMove(view);
+    if (nowMine && !(prev && isMyMove(prev))) {
+      const text = view.pending ? 'Your decision' : view.phase === 'setup' ? 'Place your info token' : 'Your turn';
+      flashTurnBanner(text);
+    }
+    if (typeof document !== 'undefined') document.title = nowMine ? `● Your turn · ${BASE_TITLE}` : BASE_TITLE;
     const newGame = !!prev && ((prev.phase === 'over' && view.phase !== 'over') || view.log.length < prev.log.length);
     if (newGame) {
       clearSelection(ui);
@@ -333,6 +358,8 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
     dispose() {
       disposed = true;
       clearTimeout(toastTimer);
+      clearTimeout(bannerTimer);
+      if (typeof document !== 'undefined') document.title = BASE_TITLE;
       unsubView();
       unsubStatus();
       unsubSeats();

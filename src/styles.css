@@ -1451,3 +1451,82 @@ input:focus-visible {
     transition: none !important;
   }
 }
+
+/* ---------------------------------------------------------------- your-move cues */
+
+/* HUD: amber bar with a pill when it's my move. */
+.hud.is-mine {
+  border-color: var(--accent);
+  background: linear-gradient(90deg, rgba(242, 165, 65, 0.22), rgba(242, 165, 65, 0.06) 60%, var(--panel));
+  box-shadow: 0 0 0 1px var(--accent), 0 0 22px rgba(242, 165, 65, 0.35);
+  animation: your-move-pulse 1.8s ease-in-out infinite;
+}
+.turn-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.turn-indicator.is-mine {
+  font-size: 1.2rem;
+}
+.your-move-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+/* Not my move: the indicator recedes. */
+.turn-indicator:not(.is-mine) {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* My stands glow while I need to act. */
+.seat.is-me.is-acting {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent), 0 0 28px rgba(242, 165, 65, 0.3);
+}
+.table.is-my-move .controls {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+@keyframes your-move-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px var(--accent), 0 0 14px rgba(242, 165, 65, 0.25); }
+  50% { box-shadow: 0 0 0 2px var(--accent), 0 0 30px rgba(242, 165, 65, 0.55); }
+}
+
+/* Pop-up when the move passes to me. Non-blocking: clicks go straight through. */
+.turn-banner-host {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  z-index: 50;
+}
+.turn-banner {
+  pointer-events: none;
+  padding: 18px 34px;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: clamp(1.5rem, 4vw, 2.4rem);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 0 40px rgba(242, 165, 65, 0.5);
+  animation: turn-banner 1.6s ease-out forwards;
+}
+@keyframes turn-banner {
+  0% { opacity: 0; transform: scale(0.85); }
+  15% { opacity: 1; transform: scale(1.04); }
+  25% { transform: scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; }
+}
