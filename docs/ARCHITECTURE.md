@@ -101,6 +101,33 @@ These settle the edge cases the source rules leave open. The Rule Checker writes
    - The legacy "leftmost" default no longer applies. A given `own` whose value is not M is ignored, and the rules above apply.
    - **AI:** it may pass `own` up front, or answer `ownCut` with a sensible pick. It must answer an `ownCut` addressed to it.
 
+21. **R-table-size (user request): 2–5 player tables.** The engine already supports 2–5 players. The user restated the stand split: 2p → 2 stands each; 3p → the captain 2, the others 1; 4–5p → 1 each (`standsFor`). The R-stands deal order (captain's stands first, then clockwise) applies at every size.
+   - These already scale with player count: detonator limit = player count, equipment cards drawn = player count, every seat places one opening token.
+   - **Dual cut:** may target any other seat. Detector targets must all be on ONE teammate (R-scanner/R-detectors).
+   - **Equipment:** Hand Off may name any other seat with uncut wires; Wire Swap may choose any teammate with uncut wires; Recharge restores 1 or 2 seats.
+   - **Turn order:** skips seats with no uncut wires (R-turn).
+   - **Sessions:**
+     - Vs-AI: `players` = 2..5, the human in seat 0 and AI in the rest.
+     - Online: the host picks the table size (2..5). Guests take the lowest open seat. Before a game the host can fill or empty seats with AI, or resize the table (never dropping a seated human).
+     - `start()` needs every seat filled, with every human seat connected. Play again: the captain passes clockwise to the next seat.
+     - Join is rejected with `'full'` when no seat is open.
+     - AI seats run in the host's page and answer pending choices addressed to them.
+
+## Multi-seat table layout (UI)
+- **Layout:** my seat stays at the bottom. The other seats sit above it in clockwise order starting after me, as a responsive grid of compact seat panels, 1–4 of them.
+- **Each seat panel shows:**
+  - the seat's name, with "AI" marked on AI seats;
+  - captain, scanner and remaining-wires badges;
+  - a turn-order number;
+  - the seat's 1 or 2 stands.
+  The current seat's panel is outlined. The last-turn outline works for any seat.
+- **Targeting:** a dual cut can target any teammate's wire. Detectors need all their targets on the same teammate; a target on another seat starts a fresh selection.
+- **Lobby:** a player-count selector `players-<n>` (n = 2..5, default 2) for both "Play with AI" and "Host online table".
+- **Waiting room:**
+  - shows every seat 0..size-1, each one filled or open;
+  - the host can resize the table (`table-size-<n>`) and fill or empty an open seat with AI (`seat-ai-<id>`);
+  - `start-btn` is enabled only when every seat is filled and connected.
+
 ## Last-turn highlight (UI)
 After another seat's turn, the UI lightly outlines what that turn did. That means the wires it cut (from the latest `dualCut`, `soloCut` or `revealReds` entry by another seat: `cutTarget`, `cutOwn` or `wires`), or the wire that got the info token on a miss. The outline clears once I act.
 

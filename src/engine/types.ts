@@ -222,10 +222,16 @@ export type PlayerId = 0 | 1 | 2 | 3 | 4;
 /** The engine supports 2..5 players; sessions/UI currently seat exactly 2. */
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 5;
+/** Default table size for a new table (vs-AI or online). Tables can be 2..MAX_PLAYERS seats. */
 export const SESSION_PLAYERS = 2;
 export const MAX_NAME_LENGTH = 20;
 
-/** Stands per seat (R-stands): 2p → 2/2; 3p → captain 2, others 1; 4–5p → 1 each. */
+/**
+ * Stands per seat (R-stands), as the user specified:
+ *   2 players → 2 stands for the captain, 2 for the other player
+ *   3 players → 2 stands for the captain, 1 for each other player
+ *   4–5 players → 1 stand each
+ */
 export function standsFor(playerCount: number, isCaptain: boolean): number {
   if (playerCount === 2) return 2;
   if (playerCount === 3) return isCaptain ? 2 : 1;
@@ -571,6 +577,9 @@ export interface TableSeat {
   connected: boolean;
 }
 
+/** Result of a host-only table change (size, AI seats). */
+export type TableResult = { ok: true } | { ok: false; error: string };
+
 export type StartResult = { ok: true } | { ok: false; error: string };
 
 export interface ChatMessage {
@@ -599,9 +608,28 @@ export interface GameSession {
   /** The setup the next start() will use (host may change it between games). */
   readonly setupConfig: SetupConfig;
   /**
-   * Host-side only. Starts a game with the seated players (exactly SESSION_PLAYERS
-   * seats), or — once the current game is over — starts a fresh one ("Play again",
-   * captain passes to the next seat). Optional `setup` replaces the setup config.
+   * Number of seats at this table (MIN_PLAYERS..MAX_PLAYERS). onSeats lists only FILLED
+   * seats (human or AI); seats with ids 0..tableSize-1 not listed are open.
+   * Guests learn it from the host. Optional for old fakes: missing = SESSION_PLAYERS.
+   */
+  readonly tableSize?: number;
+  /** Called immediately with the table size and on every change. Optional for old fakes. */
+  onTableSize?(cb: (size: number) => void): () => void;
+  /**
+   * Host-side only, never while a game is in progress. Change the number of seats.
+   * Fails if it would drop a seated human (only empty/AI seats above the new size
+   * are removed). A changed size takes effect at the next start().
+   */
+  setTableSize?(size: number): TableResult;
+  /**
+   * Host-side only, never while a game is in progress. Put an AI teammate in an open
+   * seat (ai = true) or remove an AI from a seat (ai = false). Seat 0 (host) can't be AI.
+   */
+  setSeatAI?(seat: PlayerId, ai: boolean): TableResult;
+  /**
+   * Host-side only. Starts a game once EVERY seat 0..tableSize-1 is filled (connected
+   * humans or AI), or — once the current game is over — starts a fresh one ("Play again",
+   * captain passes to the next seat clockwise). Optional `setup` replaces the setup config.
    * Not allowed while a game is in progress.
    */
   start?(setup?: SetupConfig): StartResult;
@@ -614,14 +642,18 @@ export type TransportKind = 'peer' | 'broadcast';
 
 /*
  * src/net/session.ts:
- *   startVsAI(opts: { setup: SetupConfig; seed?: number; name?: string; aiDelayMs?: number }): GameSession
- *     – human = seat 0, AI teammate = seat 1; the game starts immediately. start() = play again.
- *       The AI also answers any PendingChoice addressed to it.
- *   hostOnline(opts: { name: string; setup: SetupConfig; seed?: number; kind: TransportKind; code?: string })
+ *   startVsAI(opts: { setup: SetupConfig; players?: number; seed?: number; name?: string; aiDelayMs?: number }): GameSession
+ *     – players = table size 2..5 (default 2). Human = seat 0, AI teammates = seats 1..players-1
+ *       (named "AI Partner" for 2 players, "AI 1", "AI 2", … otherwise). Starts immediately.
+ *       start() = play again. AI seats also answer any PendingChoice addressed to them.
+ *   hostOnline(opts: { name: string; setup: SetupConfig; players?: number; seed?: number; kind: TransportKind; code?: string })
  *     : Promise<{ code: string; session: GameSession }>
- *     – host = seat 0, status 'waiting' until the guest joins; host calls session.start().
+ *     – table of `players` seats (default 2); host = seat 0, status 'waiting'. Guests take the
+ *       lowest open seat; the host may fill open seats with AI (setSeatAI) and resize
+ *       (setTableSize) before a game. Host calls session.start() once every seat is filled.
+ *       AI seats run in the host's page.
  *   joinOnline(opts: { code: string; name: string; kind: TransportKind }): Promise<GameSession>
- *     – resolves once seated (seat 1); rejects if the table is full or started.
+ *     – resolves once seated (lowest open seat); rejects if the table is full or started.
  *   Names are trimmed and capped at MAX_NAME_LENGTH; duplicates made unique ("Sam (2)");
  *   empty → "Player <seat+1>".
  *
