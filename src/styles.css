@@ -1411,6 +1411,109 @@ input:focus-visible {
   accent-color: var(--accent);
 }
 
+/* ---------------------------------------------------------------- v4: 3–5 player tables */
+
+.players-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.field-label {
+  font-weight: 650;
+  font-size: 0.9rem;
+}
+.player-count {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+}
+.count-pick {
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 800;
+  min-width: 40px;
+  min-height: 36px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+}
+.count-pick:hover:not(:disabled):not(.is-static) {
+  color: var(--ink);
+  border-color: var(--line-2);
+}
+.count-pick.is-on,
+.count-pick.is-on:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.count-pick:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.count-pick.is-static {
+  cursor: default;
+}
+.seat-ai {
+  margin-left: auto;
+}
+.badge-ai {
+  color: #c79bff;
+  border-color: rgba(199, 155, 255, 0.6);
+}
+
+/* Other seats above mine, clockwise from the seat after me. */
+.others {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 720px) {
+  .others-2,
+  .others-3,
+  .others-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .others-3 > .seat:last-child {
+    grid-column: 1 / -1;
+  }
+}
+.seat-order {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--muted);
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  padding: 1px 5px;
+}
+.seat.is-compact {
+  --tile-max: 34px;
+  padding: 8px;
+  gap: 6px;
+}
+.seat.is-compact .seat-name {
+  font-size: 0.92rem;
+}
+.seat.is-compact .stand {
+  flex-basis: 100%;
+  padding: 4px 6px;
+}
+.seat.is-compact .wire {
+  font-size: clamp(0.62rem, 1.8vw, 0.95rem);
+}
+.seat.is-compact .badge {
+  font-size: 0.64rem;
+  padding: 1px 6px;
+}
+
 /* ---------------------------------------------------------------- small screens */
 
 @media (max-width: 520px) {

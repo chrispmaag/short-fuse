@@ -175,7 +175,9 @@ export function mountGame(root: HTMLElement, session: GameSession, callbacks: Ga
         } else {
           const idx = ui.targets.findIndex((t) => sameRef(t, ref));
           const cap = targetsNeeded(ui.detector);
-          if (idx >= 0) ui.targets.splice(idx, 1);
+          // Detector targets must all be on ONE teammate: another seat restarts the selection.
+          if (ui.targets.length && ui.targets[0].player !== ref.player) ui.targets = [ref];
+          else if (idx >= 0) ui.targets.splice(idx, 1);
           else if (cap === 1) ui.targets = [ref];
           else ui.targets = [...ui.targets, ref].slice(-cap);
         }

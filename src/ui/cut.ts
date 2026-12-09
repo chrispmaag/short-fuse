@@ -23,6 +23,7 @@ export function sweepComplete(view: PlayerView, ui: UiState): boolean {
 }
 
 export function targetsComplete(view: PlayerView, ui: UiState): boolean {
+  if (ui.targets.some((t) => t.player !== ui.targets[0].player || t.player === view.me)) return false;
   if (ui.detector === 'sweep') return sweepComplete(view, ui);
   return ui.targets.length === targetsNeeded(ui.detector);
 }

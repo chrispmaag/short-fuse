@@ -26,7 +26,7 @@ function ok(state: GameState, player: PlayerId, intent: Intent): GameState {
 }
 
 // ---------------------------------------------------------------------------
-// Brute force: enumerate every labelled split of the unseen wires (2 players)
+// Brute force: enumerate every labelled split of the unseen wires (any table size)
 // ---------------------------------------------------------------------------
 
 function combinations(n: number, k: number): number[][] {
@@ -46,11 +46,10 @@ const valueOf = (w: Wire): WireValue => (w.color === 'blue' ? w.sort : w.color);
 
 /**
  * Exact posterior of every hidden slot under "every labelled deal consistent
- * with the view is equally likely" (2 players: all hidden wires are the
- * teammate's). Written independently of the AI's DP.
+ * with the view is equally likely": the unseen wires are split over every
+ * teammate stand (any number of seats). Written independently of the AI's DP.
  */
 function bruteForce(view: PlayerView): Map<string, Map<WireValue, number>> {
-  const mate = view.seats.find((s) => s.id !== view.me)!;
   const seen: Wire[] = view.seats.flatMap((s) => s.stands.flatMap((st) => st.filter((x) => x.wire).map((x) => x.wire!)));
   const unseenBlue: Wire[] = [];
   for (let v = 1; v <= view.setup.blueMax; v++) {
@@ -64,40 +63,73 @@ function bruteForce(view: PlayerView): Map<string, Map<WireValue, number>> {
     return combinations(unseen.length, r).map((idx) => idx.map((i): Wire => ({ color, sort: unseen[i].sort })));
   });
   const tokens = new Map(view.infoTokens.map((t) => [`${t.at.player}/${t.at.stand}/${t.at.slot}`, t.value]));
-  const hiddenIdx = mate.stands.map((st) => st.map((x, i) => (x.wire ? -1 : i)).filter((i) => i >= 0));
+  // Every teammate stand with its hidden slot indices.
+  const stands = view.seats
+    .filter((s) => s.id !== view.me)
+    .flatMap((seat) => seat.stands.map((st, s) => ({ seat: seat.id, s, st, hidden: st.map((x, i) => (x.wire ? -1 : i)).filter((i) => i >= 0) })));
+  // A failed cut by teammate X naming blue V proves X still holds an uncut V,
+  // unless X later lost a V to a successful cut (no swaps in these games).
+  const holds: { seat: PlayerId; v: number }[] = [];
+  view.log.forEach((e, i) => {
+    if (e.type !== 'dualCut' || e.success || e.player === view.me) return;
+    for (const v of [e.value, e.value2]) {
+      if (typeof v !== 'number') continue;
+      const lost = view.log.slice(i + 1).some(
+        (l) =>
+          (l.type === 'dualCut' && l.success && (l.value === v || l.value2 === v) && (l.cutOwn?.player === e.player || l.cutTarget?.player === e.player)) ||
+          (l.type === 'soloCut' && l.player === e.player && l.value === v),
+      );
+      if (!lost) holds.push({ seat: e.player, v });
+    }
+  });
   const tally = new Map<string, Map<WireValue, number>>();
   let total = 0;
+  const visit = (parts: Wire[][]): void => {
+    const filled = stands.map(({ st }, k) => {
+      const hidden = [...parts[k]].sort((a, b) => a.sort - b.sort);
+      let h = 0;
+      return st.map((x) => x.wire ?? hidden[h++]);
+    });
+    const consistent = filled.every((row, k) =>
+      row.every((w, i) => {
+        const key = `${stands[k].seat}/${stands[k].s}/${i}`;
+        return (i === 0 || row[i - 1].sort <= w.sort) && (!tokens.has(key) || tokens.get(key) === valueOf(w));
+      }),
+    );
+    if (!consistent) return;
+    const holdsOk = holds.every(({ seat, v }) => stands.some((x, k) => x.seat === seat && x.hidden.some((i) => valueOf(filled[k][i]) === v)));
+    if (!holdsOk) return;
+    total++;
+    stands.forEach(({ seat, s, hidden }, k) =>
+      hidden.forEach((i) => {
+        const key = `${seat}/${s}/${i}`;
+        const m = tally.get(key) ?? new Map<WireValue, number>();
+        const v = valueOf(filled[k][i]);
+        m.set(v, (m.get(v) ?? 0) + 1);
+        tally.set(key, m);
+      }),
+    );
+  };
+  // Labelled split: pick index subsets of the pool for each stand in turn.
+  const split = (pool: Wire[], k: number, parts: Wire[][]): void => {
+    if (k === stands.length) {
+      if (pool.length === 0) visit(parts);
+      return;
+    }
+    for (const pickIdx of combinations(pool.length, stands[k].hidden.length)) {
+      const chosen = new Set(pickIdx);
+      split(
+        pool.filter((_, i) => !chosen.has(i)),
+        k + 1,
+        [...parts, pool.filter((_, i) => chosen.has(i))],
+      );
+    }
+  };
+  const hiddenTotal = stands.reduce((n, x) => n + x.hidden.length, 0);
   for (const ys of optionsPerColor[0]) {
     for (const rs of optionsPerColor[1]) {
       const pool = [...unseenBlue, ...ys, ...rs];
-      if (pool.length !== hiddenIdx[0].length + hiddenIdx[1].length) continue;
-      for (const pickIdx of combinations(pool.length, hiddenIdx[0].length)) {
-        const chosen = new Set(pickIdx);
-        const parts = [pool.filter((_, i) => chosen.has(i)), pool.filter((_, i) => !chosen.has(i))];
-        const filled = mate.stands.map((st, s) => {
-          const hidden = [...parts[s]].sort((a, b) => a.sort - b.sort);
-          let h = 0;
-          return st.map((x) => x.wire ?? hidden[h++]);
-        });
-        const consistent = filled.every((st, s) =>
-          st.every(
-            (w, i) =>
-              (i === 0 || st[i - 1].sort <= w.sort) &&
-              (!tokens.has(`${mate.id}/${s}/${i}`) || tokens.get(`${mate.id}/${s}/${i}`) === valueOf(w)),
-          ),
-        );
-        if (!consistent) continue;
-        total++;
-        hiddenIdx.forEach((idx, s) =>
-          idx.forEach((i) => {
-            const key = `${mate.id}/${s}/${i}`;
-            const m = tally.get(key) ?? new Map<WireValue, number>();
-            const v = valueOf(filled[s][i]);
-            m.set(v, (m.get(v) ?? 0) + 1);
-            tally.set(key, m);
-          }),
-        );
-      }
+      if (pool.length === hiddenTotal) split(pool, 0, []);
     }
   }
   for (const m of tally.values()) for (const [k, v] of m) m.set(k, v / total);
@@ -156,6 +188,35 @@ describe('AI belief model', () => {
       }
     }
     expect(checked).toBeGreaterThan(200);
+  });
+
+  it('matches brute-force enumeration at 3, 4 and 5 players (several hidden hands)', () => {
+    const tiny: SetupConfig[] = [
+      { blueMax: 2, red: { inPlay: 1, drawn: 2 }, yellow: { inPlay: 2, drawn: 3 } },
+      { blueMax: 3, red: { inPlay: 1, drawn: 1 }, yellow: { inPlay: 0, drawn: 1 } },
+      { blueMax: 3, red: { inPlay: 0, drawn: 0 }, yellow: { inPlay: 0, drawn: 0 } },
+    ];
+    let checked = 0;
+    for (const n of [3, 4, 5]) {
+      for (const setup of tiny) {
+        for (let seed = 1; seed <= 4; seed++) {
+          let s = createGame({ seed, names: Array.from({ length: n }, (_, i) => `P${i}`), setup });
+          const rand = makeRng(seed * 101 + n);
+          for (let step = 0; step < 30 && s.phase !== 'over'; step++) {
+            if (s.phase === 'play' && step % 2 === 0) {
+              const p = (step / 2) % n;
+              const v = projectView(s, p as PlayerId);
+              expectMatchesBruteForce(v);
+              checked++;
+            }
+            const actor = (s.pending ? s.pending.chooser : s.current) as PlayerId;
+            const intent = rand() < 0.5 ? decideAI(projectView(s, actor), rand)! : pick(rand, legalIntents(s, actor));
+            s = ok(s, actor, intent);
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(60);
   });
 
   it('knows a slot for certain from an info token and from the sort order', () => {

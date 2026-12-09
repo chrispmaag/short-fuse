@@ -7,14 +7,14 @@ import { clear, h } from './dom';
  */
 export function mountChat(container: HTMLElement, session: GameSession): () => void {
   const list = h('ol', { class: 'chat-log', testid: 'chat-log', 'aria-live': 'polite', 'aria-label': 'Chat messages' });
-  const empty = h('p', { class: 'muted chat-empty', text: 'Say hi to your teammate. Coordinate, but no peeking!' });
+  const empty = h('p', { class: 'muted chat-empty', text: 'Say hi to the team. Coordinate, but no peeking!' });
   const input = h('input', {
     type: 'text',
     class: 'chat-input',
     testid: 'chat-input',
     maxlength: MAX_CHAT_LENGTH,
     autocomplete: 'off',
-    placeholder: 'Message your teammate…',
+    placeholder: 'Message the team…',
     'aria-label': 'Chat message',
   });
   const send = h('button', { type: 'submit', class: 'btn btn-small', testid: 'chat-send', text: 'Send' });

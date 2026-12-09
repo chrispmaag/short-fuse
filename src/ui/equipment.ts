@@ -1,7 +1,7 @@
 /** Equipment cards: availability derived from the view, the card row and the "use a card" panel. */
 import { EQUIPMENT, type EquipmentCard, type EquipmentDef, type EquipmentId, type PlayerId, type PlayerView } from '../engine/types';
 import { h } from './dom';
-import { heldValues, isMyPlayTurn, labelPairs, myUncut, posLabel, seatName, teammateOf } from './rules';
+import { heldValues, isMyPlayTurn, labelPairs, myUncut, posLabel, seatName } from './rules';
 import type { TableHandlers, UiState } from './state';
 
 export type ViewCard = EquipmentCard & { unlocked: boolean };
@@ -71,8 +71,7 @@ export function equipBlock(view: PlayerView, card: ViewCard): string | null {
     case 'shockAbsorber':
       return view.stabilized ? 'Already active' : null;
     case 'tripleScanner': {
-      const mate = view.seats[teammateOf(view)];
-      const live = mate ? mate.remaining : 0;
+      const live = Math.max(0, ...view.seats.filter((s) => s.id !== view.me).map((s) => s.remaining));
       return live >= 3 && held.some((v) => v !== 'yellow') ? null : 'Not enough wires';
     }
     case 'standSweep':

@@ -4,7 +4,7 @@ Short Fuse is a cooperative deduction game. The whole table is one team of bomb 
 
 This document is the single source of truth for the rules. Every rule has a stable ID (`R-xx`). Code comments, tests (`tests/rules/*.test.ts`, where every test name starts with its rule ID) and bug reports refer to these IDs. Never rename an ID. If a rule is retired, mark it *withdrawn* and keep the ID.
 
-Below, **N** is the number of players. The current build seats exactly 2 players (two people online, or one person with an AI teammate), but the engine supports 2 to 5 and these rules cover every count. Paragraphs marked **Engine** are aimed at implementers. Everything else is written for players.
+Below, **N** is the number of players, from 2 to 5. A table can be any mix of people (online) and AI teammates, and every rule here holds at every table size. "A teammate" means any other player; with 3 or more players, the teammate a cut is aimed at is called the *targeted teammate*. Paragraphs marked **Engine** are aimed at implementers. Everything else is written for players.
 
 ---
 
@@ -32,7 +32,7 @@ So yellow 3.1 and yellow 9.1 *match* each other, and nobody can ever ask for `re
 
 ## 2. Setup
 
-**R-players Players.** A game has 2 to 5 players, seated 0 to N − 1 in clockwise (turn) order. **Engine:** `createGame` throws if `names` has fewer than 2 or more than 5 entries.
+**R-players Players.** A game has 2 to 5 players, seated 0 to N − 1 in clockwise (turn) order. Any seat may be a person or an AI teammate (R-ai). **Engine:** `createGame` throws if `names` has fewer than 2 or more than 5 entries.
 
 **R-presets Presets.** Instead of a book of scenarios, a game is set up from one of four presets (or a custom choice with the same fields):
 
@@ -56,19 +56,27 @@ A setup is written as `blueMax` (blue numbers 1..blueMax are used, four copies e
 
 **R-captain Captain.** One player is the captain. For the first game the captain is chosen at random (or by the host). In each new game ("play again") the role passes to the next seat clockwise. The captain places the first info token and takes the first turn.
 
-**R-stands Stands and hands.** Each player gets one or two stands:
+**R-stands Stands and hands.** How many stands each player gets depends on the table size:
+  - **2 players:** 2 stands for the captain, 2 for the other player;
+  - **3 players:** 2 stands for the captain, 1 for each other player;
+  - **4 and 5 players:** 1 stand for each player.
 
-| N | Captain | Everyone else |
-|---|---|---|
-| 2 | 2 | 2 |
-| 3 | 2 | 1 |
-| 4–5 | 1 | 1 |
+The table size also sets the detonator limit (R-detonator) and the number of equipment cards (R-equipment):
+
+| N | Captain's stands | Each other player's stands | Stands in all | Mistakes survived (limit) | Equipment cards |
+|---|---|---|---|---|---|
+| 2 | 2 | 2 | 4 | 1 (2) | 2 |
+| 3 | 2 | 1 | 4 | 2 (3) | 3 |
+| 4 | 1 | 1 | 4 | 3 (4) | 4 |
+| 5 | 1 | 1 | 5 | 4 (5) | 5 |
+
+(Equipment cards only when the setup has equipment, and never more than the cards whose number is at most `blueMax`.)
 
 All of a player's stands together make up their **hand**. A hand gets one opening info token (R-setup-info) and one Dual Scanner (R-scanner), and a solo cut (R-solo) or a red reveal (R-reveal) counts across all of its stands.
 
 **R-deal Dealing.** Shuffle all in-play wires (the blues plus the colored wires kept in R-setup-colored) face down and deal them one at a time, round-robin, over the stands in this order: the captain's first stand, the captain's second stand (if any), then each following seat clockwise, stand by stand. Every wire is dealt, so stand sizes differ by at most 1, and any extra wires land on the stands earliest in that order. Each stand is then sorted from the lowest sort key (left, slot 0) to the highest. A wire never changes position afterwards, even when cut. The only exception is the Wire Swap card (R-eq-wireSwap), which moves wires between hands.
 
-*Example:* Standard with 2 players has 48 + 1 + 2 = 51 wires over 4 stands: the captain's stands get 13 each, the other player's first stand 13 and their second stand 12.
+*Examples:* Standard with 2 players has 48 + 1 + 2 = 51 wires over 4 stands: the captain's stands get 13 each, the other player's first stand 13 and their second stand 12. With 3 players and seat 2 as captain, the same 51 wires go 13 and 13 to seat 2, then 13 to seat 0 and 12 to seat 1. With 5 players, 51 wires make stands of 11, 10, 10, 10, 10, starting from the captain.
 
 **R-setup-info Opening info tokens.** Before the first turn, starting with the captain and going clockwise, each player points one info token at a **blue** wire of their choice in their own hand. The token shows that wire's number. Yellow and red wires can't be chosen. This is one token per hand, not per stand. A player whose hand has no blue wire skips this step. When the last player has placed their token, play begins: the captain takes turn 1.
 
@@ -80,7 +88,7 @@ All of a player's stands together make up their **hand**. A hand gets one openin
 
 ### 3a. Dual cut
 
-**R-dual Dual cut.** Pick a value you hold, point at **one uncut wire in a teammate's hand** and say "this is a 7" (or "this is yellow").
+**R-dual Dual cut.** Pick a value you hold, point at **one uncut wire in any teammate's hand** and say "this is a 7" (or "this is yellow"). With several teammates you may aim at any of them, whoever sits next to you or not.
   - You may only name a value of a wire still uncut in your own hand: a blue number from 1 to `blueMax`, or `yellow`. You can never name `red`.
   - The target must be a teammate's wire (never your own) that is not yet cut.
 
@@ -94,10 +102,10 @@ An active Shock Absorber (R-eq-shockAbsorber) softens a miss; detector cards and
 
 **Engine:** action `dualCut { targets: [ref], value, own? }`. All targets must be on the same other seat. A value that is not a whole number 1..`blueMax` or `'yellow'` is `BAD_VALUE`. A value you don't hold uncut is `VALUE_NOT_IN_HAND`. `own` lets you name your revealed wire in advance (R-reveal-choice).
 
-**R-reveal-choice Choosing which of your wires to reveal.** Which of your matching wires you turn face up is a hint to your teammates: its position tells them something about the wires around it. So on **every** successful dual cut (plain, with any detector, with the Either-Or Probe), once the matched value **M** is known (after the teammate's choice, if a detector found several matches), look at your uncut wires of value M:
+**R-reveal-choice Choosing which of your wires to reveal.** Which of your matching wires you turn face up is a hint to your teammates: its position tells them something about the wires around it. So on **every** successful dual cut (plain, with any detector, with the Either-Or Probe), once the matched value **M** is known (after the targeted teammate's choice, if a detector found several matches), look at your uncut wires of value M:
   - if you named one of them in advance, that one is cut;
   - otherwise, if you hold exactly one, it is cut automatically;
-  - otherwise you choose, among them, which to reveal. The teammate's wire is already face up while you decide.
+  - otherwise you choose, among them, which to reveal. The targeted teammate's wire is already face up while you decide.
 When your wire is cut, the action is complete: then the win check and the turn pass (R-turn) happen. There is no "leftmost" default.
 
 **Engine:** `own` that is one of your uncut wires of value M skips the prompt; an `own` of any other value is ignored. Otherwise, with 2 or more candidates, `pending = ownCut` with `chooser = actor =` the active seat, `options` = those wires in stand/slot order and `value = M`; `choose` cuts the chosen wire and fills `cutOwn` in the log entry.
@@ -110,11 +118,11 @@ When your wire is cut, the action is complete: then the win check and the turn p
 
 **R-scanner Dual Scanner.** Every hand has one Dual Scanner, usable once per game, as part of a dual cut on your own turn. Name a value and point at **two different uncut wires in the same teammate's hand** (they may be on different stands of that hand). The scanner is used up whatever happens.
   - **Exactly one target matches:** that wire is cut, along with one of your own wires of that value (R-reveal-choice). This is a success even if the other target is red; nothing explodes.
-  - **Both match:** the teammate, without saying anything else, chooses which of the two targets is cut (R-pending). Then one of your own wires is cut (R-reveal-choice).
+  - **Both match:** the targeted teammate, without saying anything else, chooses which of the two targets is cut (R-pending). Then one of your own wires is cut (R-reveal-choice).
   - **Neither matches:** one mistake goes on the detonator. If that reaches the limit, the team loses. Otherwise:
     - **both targets red:** the bomb explodes;
     - **exactly one target red:** no explosion. The info token goes automatically on the other (non-red) target, showing its true value. Everyone can therefore deduce which one was red;
-    - **neither red:** the teammate chooses which of the two targets gets the info token (R-pending). The token shows that wire's true value.
+    - **neither red:** the targeted teammate chooses which of the two targets gets the info token (R-pending). The token shows that wire's true value.
 
 The Dual Scanner is the simplest *detector*; R-detectors gives the general rule that also covers the Triple Scanner, the Stand Sweep, the Either-Or Probe and the Shock Absorber.
 
@@ -164,7 +172,7 @@ The Dual Scanner is the simplest *detector*; R-detectors gives the general rule 
 
 **R-eq-mismatchTag Mismatch Tag (1).** Point at two neighbouring wires on one of **your own** stands (slots `s` and `s + 1`) whose values differ. At most one of the two may already be cut. Two yellows count as the same value, and so do two reds. The tag stays on the table, visible to all (R-labels).
 
-**R-eq-wireSwap Wire Swap (2).** Pick one of your uncut wires (any color) and a teammate who still has uncut wires. The teammate then picks one of their uncut wires (a pending choice, R-pending). The two wires trade places face down:
+**R-eq-wireSwap Wire Swap (2).** Pick one of your uncut wires (any color) and any teammate who still has uncut wires. The teammate then picks one of their uncut wires (a pending choice, R-pending). The two wires trade places face down:
   - each incoming wire goes into the stand the outgoing wire left, sorted into place by sort key; next to equal sort keys it goes to the right of the last equal one;
   - the other wires on those stands slide to make room or close the gap, keeping their cut state; info tokens and tags travel with their wires;
   - info tokens and tags on the two traded wires are removed, and a tag whose two wires are no longer neighbours is removed;
@@ -187,7 +195,7 @@ It does not end anyone's turn. **Engine:** `useEquipment {id:'wireSwap', give, w
 
 **R-eq-eitherOrProbe Either-Or Probe (10).** On your turn, in a dual cut, name **two different values that you both hold** (yellow allowed): a target matches if it is either one. It combines with any detector (Dual Scanner, Triple Scanner, Stand Sweep), but then neither value may be yellow for the Triple Scanner or the Stand Sweep. **Engine:** `value2`.
 
-**R-eq-handOff Hand Off (11).** On your turn, instead of an action: choose a **teammate** (never yourself) who still has uncut wires. The turn passes to them (the turn counter goes up by 1) and play carries on clockwise from that player.
+**R-eq-handOff Hand Off (11).** On your turn, instead of an action: choose any **teammate** (never yourself, not necessarily your neighbour) who still has uncut wires. The turn passes to them (the turn counter goes up by 1) and play carries on clockwise from that player.
 
 **R-eq-matchTag Match Tag (12).** Like the Mismatch Tag, but the two neighbouring wires must have the **same** value.
 
@@ -201,15 +209,15 @@ It does not end anyone's turn. **Engine:** `useEquipment {id:'wireSwap', give, w
 | Triple Scanner | exactly 3 | the card |
 | Stand Sweep | every uncut wire of one stand (at least 1) | the card |
 
-Targets are always different, uncut and in the same teammate's hand. The Either-Or Probe may be added to any dual cut, with or without a detector. Everything used is spent whatever the result. A target **matches** when its value is the named value (or the probe's second value). Then:
+Targets are always different, uncut and all in **one** teammate's hand: a detector can never mix seats. The Either-Or Probe may be added to any dual cut, with or without a detector. Everything used is spent whatever the result. A target **matches** when its value is the named value (or the probe's second value). Then:
 
 | Matches | Shock Absorber | Result |
 |---|---|---|
 | exactly 1 | either | That wire is cut, together with one of your wires **of the matched value** (R-reveal-choice). |
-| 2 or more | either | The teammate chooses which matching wire is cut; then one of your wires of that wire's value is cut (R-reveal-choice). |
+| 2 or more | either | The targeted teammate chooses which matching wire is cut; then one of your wires of that wire's value is cut (R-reveal-choice). |
 | 0, single target | off | Red: the bomb explodes. Otherwise one mistake (limit check) and an info token on it. |
-| 0, several targets | off | One mistake; at the limit the team loses (detonator). Otherwise: all targets red → the bomb explodes; exactly one non-red target → it gets the info token; two or more → the teammate chooses which non-red target gets it. |
-| 0, any | on | No mistake, no explosion. Exactly one non-red target → it gets the info token; two or more → the teammate chooses among the non-red ones; all red → nothing happens and the red wires stay hidden. |
+| 0, several targets | off | One mistake; at the limit the team loses (detonator). Otherwise: all targets red → the bomb explodes; exactly one non-red target → it gets the info token; two or more → the targeted teammate chooses which non-red target gets it. |
+| 0, any | on | No mistake, no explosion. Exactly one non-red target → it gets the info token; two or more → the targeted teammate chooses among the non-red ones; all red → nothing happens and the red wires stay hidden. |
 
 **Engine:** `dualCut { targets, value, own?, detector?, value2? }`. With `detector` omitted, 1 target is a plain cut and 2 targets mean the Dual Scanner. Pending `scannerCut` offers the matching targets; `scannerInfo` offers the non-red targets. The log entry records `detector`, `value2`, `equipment` (the cards spent) and `stabilized`.
 
@@ -285,7 +293,7 @@ Short Fuse borrows the core mechanics of an existing cooperative tabletop game. 
 - **Our own equipment set.** Short Fuse has its own twelve cards with their own names and texts (R-equipment). They are drawn only from numbers the setup actually uses (`blueMax`).
 - **Presets instead of scenarios.** The tabletop game is played through a sequence of scenario cards, each with its own setup and special rules. We offer four presets plus a custom picker (R-presets), and no special rules.
 - **Unlimited info tokens.** The physical token supply is finite. Ours is not (R-info).
-- **2-player focus.** The engine supports 2 to 5 players, but the current build seats exactly 2: each player has two stands, which form a single hand (R-stands).
+- **AI seats and table size.** Any seat can be an AI teammate. Playing against the AI, you pick the table size (2–5) and the AI fills every other seat. Online, the host picks the table size, guests take the lowest open seat, and before a game the host can fill or empty open seats with AI or resize the table (never dropping a seated person). A game starts once every seat is filled.
 - **Free chat.** The tabletop rules strictly limit communication. We allow free chat and rely on etiquette (R-talk).
 - **Automatic bookkeeping.** The engine places info tokens, moves the detonator, marks completed values and answers "right or wrong" honestly and at once. When the tabletop rules leave a decision to the targeted teammate (which of two matching wires to cut, which wire gets the token), that teammate still decides (R-pending).
 - **Completed yellow.** We also mark yellow as done once every in-play yellow is cut (R-validated).
@@ -294,7 +302,7 @@ Short Fuse borrows the core mechanics of an existing cooperative tabletop game. 
 
 | # | Situation | Our ruling |
 |---|---|---|
-| A1 | How many mistakes a team survives. | N − 1. With 2 players the second mistake loses (R-detonator). |
+| A1 | How many mistakes a team survives. | N − 1. With 2 players the second mistake loses, with 3 the third, and so on (R-detonator). |
 | A2 | The deal order and which stands get the extra wires. | Round-robin from the captain's first stand, clockwise (R-deal). |
 | A3 | A player has no blue wire during the opening tokens. | They skip it (R-setup-info). |
 | A4 | Whether the Dual Scanner's two targets may be on different stands of the same hand. | Yes: a hand's stands count as one (R-stands, R-scanner). |
@@ -302,10 +310,11 @@ Short Fuse borrows the core mechanics of an existing cooperative tabletop game. 
 | A6 | Whether the scanner is spent when the cut fails. | Yes, on any use (R-scanner). |
 | A7 | Which own wire is cut on a success when you hold several. | Always your choice, made after the match is known; no default (R-reveal-choice). |
 | A8 | What a player does when every teammate's hand is empty. | Everything left is in their hand, so a solo cut or a reveal is always available; they keep taking turns (R-turn). |
-| A9 | Whether the scanner can be used while the chooser is not the current player. | The teammate answers off-turn; the game waits for them (R-pending). |
+| A9 | Whether the scanner can be used while the chooser is not the current player. | The targeted teammate answers off-turn; the game waits for them (R-pending). |
 | A10 | Hand Off to yourself. | Not allowed: it must go to a teammate with uncut wires (R-eq-handOff). |
 | A11 | Shock Absorber against a red wire. | No explosion, no token, the wire stays hidden (R-eq-shockAbsorber). |
 | A12 | Whose wires the tags may go on. | Only your own (R-eq-mismatchTag, R-eq-matchTag). |
 | A13 | Either-Or Probe with a detector. | Allowed; yellow is still barred from the Triple Scanner and the Stand Sweep (R-eq-eitherOrProbe). |
 | A14 | Where a swapped wire lands. | Sorted into the stand the outgoing wire left, to the right of equal sort keys (R-eq-wireSwap). |
-| A15 | The detector's own cut when several wires match with two named values. | Your wire of the value of the wire the teammate chose (R-detectors). |
+| A15 | The detector's own cut when several wires match with two named values. | Your wire of the value of the wire the targeted teammate chose (R-detectors). |
+| A16 | Hand Off and Wire Swap at larger tables. | Any other seat with uncut wires, adjacent or not; after a Hand Off, play continues clockwise from the chosen seat (R-eq-handOff, R-eq-wireSwap). |

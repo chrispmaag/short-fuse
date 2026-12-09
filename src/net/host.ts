@@ -5,9 +5,9 @@
  *             subscribed seat whenever the state changes. Views are delivered
  *             synchronously inside act(), so a remote guest always receives
  *             the new view before the ack for its action.
- * TableHost – the table around it: SESSION_PLAYERS seats (host, remote guest
- *             or AI), the waiting room, the setup config, start / play again
- *             (captain rotation), chat, names, disconnects and rejoins.
+ * TableHost – the table around it: 2..5 seats (host, remote guests, AI), the
+ *             waiting room, table size and AI seats, the setup config, start /
+ *             play again (captain rotation), chat, names, disconnects and rejoins.
  * attachAISeat – drives one seat with decideAI from that seat's view only.
  */
 import { decideAI } from '../engine/ai';
@@ -17,6 +17,8 @@ import { cloneSetup, validateSetup } from '../engine/setup';
 import { projectView } from '../engine/view';
 import {
   MAX_NAME_LENGTH,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
   SESSION_PLAYERS,
   type ChatMessage,
   type CreateGameOptions,
@@ -27,6 +29,7 @@ import {
   type SessionStatus,
   type SetupConfig,
   type StartResult,
+  type TableResult,
   type TableSeat,
 } from '../engine/types';
 import { CHAT_HISTORY_LIMIT, networkError, sanitizeChat, sanitizeIntent, type ActResult, type NetMessage, type RejectReason } from './protocol';
@@ -199,7 +202,7 @@ interface SeatRec {
   requested: string;
   name: string;
   connected: boolean;
-  /** Join order; seats are compacted in this order at start(). */
+  /** Join order: earlier seats keep their name when names clash. */
   order: number;
   transport: Transport | null;
   ai?: { rand: () => number; delayMs?: number };
@@ -212,15 +215,31 @@ export interface TableHostOptions {
   setup: SetupConfig;
   /** Fixed seed for the first game; restarts derive further seeds from it. Random if omitted. */
   seed?: number;
+  /** Number of seats, MIN_PLAYERS..MAX_PLAYERS (default SESSION_PLAYERS). */
+  tableSize?: number;
+  /** Delay before each AI move, in ms (default 700). */
+  aiDelayMs?: number;
+}
+
+/** AI seat names: "AI Partner" at a 2-seat table, else "AI <seat>". */
+export const AI_PARTNER_NAME = 'AI Partner';
+export function aiSeatName(seat: PlayerId, tableSize: number): string {
+  return tableSize === 2 ? AI_PARTNER_NAME : `AI ${seat}`;
+}
+
+function isTableSize(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n >= MIN_PLAYERS && n <= MAX_PLAYERS;
 }
 
 /**
- * A table hosted in this page, with exactly SESSION_PLAYERS seats. Seat 0 is
- * the local host player.
- * - Waiting room: a guest takes the free seat; leaving frees it.
- * - start(setup?): needs every seat filled and connected; deals a new game.
- *   The first captain is random (from the seed); play again passes the
- *   captain to the next seat clockwise.
+ * A table hosted in this page with `tableSize` seats (ids 0..size-1). Seat 0
+ * is the local host player and is never AI.
+ * - Waiting room: a guest takes the lowest open seat ('full' if none); leaving
+ *   frees it. The host may resize the table and put AI in open seats or take
+ *   them out again (never while a game runs, never dropping a seated human).
+ * - start(setup?): needs every seat filled and every human connected; deals a
+ *   new game with the seat ids as player ids. The first captain is random
+ *   (from the seed); play again passes the captain to the next seat clockwise.
  * - While a game runs nobody new can join ('started'); a dropped guest keeps
  *   its seat (connected:false) and can reclaim it with a hello under the same
  *   name. Between games a newcomer may take a dropped guest's seat.
@@ -238,12 +257,19 @@ export class TableHost {
   private nextOrder = 0;
   private gamesStarted = 0;
   private setup: SetupConfig;
+  private size: number;
+  private sizeSubs = new Set<(size: number) => void>();
+  private readonly aiDelayMs: number;
   private readonly seedRng: (() => number) | null;
   private readonly firstSeed: number | undefined;
 
   constructor(opts: TableHostOptions) {
     const problem = validateSetup(opts.setup);
     if (problem) throw new RangeError(`Invalid setup: ${problem}`);
+    const size = opts.tableSize ?? SESSION_PLAYERS;
+    if (!isTableSize(size)) throw new RangeError(`A table has ${MIN_PLAYERS}–${MAX_PLAYERS} seats.`);
+    this.size = size;
+    this.aiDelayMs = Math.max(0, opts.aiDelayMs ?? 700);
     this.setup = cloneSetup(opts.setup);
     this.firstSeed = opts.seed;
     // Restart seeds are derived from a given seed so seeded tables replay identically.
@@ -256,6 +282,16 @@ export class TableHost {
 
   get setupConfig(): SetupConfig {
     return cloneSetup(this.setup);
+  }
+
+  get tableSize(): number {
+    return this.size;
+  }
+
+  onTableSize(cb: (size: number) => void): () => void {
+    this.sizeSubs.add(cb);
+    cb(this.size);
+    return () => this.sizeSubs.delete(cb);
   }
 
   tableSeats(): TableSeat[] {
@@ -309,13 +345,57 @@ export class TableHost {
 
   // ----- seats -------------------------------------------------------------
 
-  /** Adds an AI teammate in the free seat (before the first start). */
-  addAI(name: string, opts: { rand: () => number; delayMs?: number }): PlayerId | null {
-    if (this.gamesStarted > 0 || this.seats.length >= SESSION_PLAYERS) return null;
-    const seat = this.newSeat(this.freeSeatId(), 'ai', cleanName(name));
-    seat.ai = { rand: opts.rand, delayMs: opts.delayMs };
-    this.insert(seat);
-    return seat.id;
+  /**
+   * Host only, never while a game runs. Resizes the table; AI seats and dropped
+   * guests above the new size are removed, a connected guest there refuses it.
+   */
+  setTableSize(raw: unknown): TableResult {
+    if (this.game.inProgress) return { ok: false, error: 'The table size can only change between games.' };
+    if (!isTableSize(raw)) return { ok: false, error: `A table has ${MIN_PLAYERS}–${MAX_PLAYERS} seats.` };
+    const size = raw;
+    if (this.seats.some((s) => s.id >= size && s.kind !== 'ai' && s.connected)) {
+      return { ok: false, error: 'A player is sitting in a seat that would be removed.' };
+    }
+    for (const s of this.seats.filter((x) => x.id >= size)) this.unseat(s);
+    if (size !== this.size) {
+      this.size = size;
+      for (const s of this.seats) s.transport?.send({ t: 'tableSize', size });
+      for (const cb of [...this.sizeSubs]) cb(size);
+    }
+    this.renameAll();
+    this.emitSeats();
+    return { ok: true };
+  }
+
+  /**
+   * Host only, never while a game runs. ai = true puts an AI in an open seat
+   * (a dropped guest's seat counts as open between games); ai = false takes an
+   * AI out. Seat 0 (the host) is never AI.
+   */
+  setSeatAI(rawSeat: unknown, ai: unknown, rand?: () => number): TableResult {
+    if (this.game.inProgress) return { ok: false, error: 'Seats can only change between games.' };
+    const seat = rawSeat;
+    if (typeof seat !== 'number' || !Number.isInteger(seat) || seat < 0 || seat >= this.size) return { ok: false, error: 'No such seat.' };
+    if (seat === 0) return { ok: false, error: 'The host’s seat cannot be an AI.' };
+    const rec = this.seats.find((s) => s.id === seat);
+    if (ai === true) {
+      if (rec?.kind === 'ai') return { ok: true };
+      if (rec && rec.connected) return { ok: false, error: 'That seat is taken.' };
+      if (rec) this.unseat(rec);
+      const fresh = this.newSeat(seat as PlayerId, 'ai', '');
+      fresh.ai = { rand: rand ?? this.aiRand(seat as PlayerId), delayMs: this.aiDelayMs };
+      this.insert(fresh);
+      return { ok: true };
+    }
+    if (ai === false) {
+      if (!rec) return { ok: true };
+      if (rec.kind !== 'ai') return { ok: false, error: 'Only an AI can be removed from a seat.' };
+      this.unseat(rec);
+      this.renameAll();
+      this.emitSeats();
+      return { ok: true };
+    }
+    return { ok: false, error: 'Say whether the seat should be an AI.' };
   }
 
   /** Serves one guest connection: hello → seat, act → applied for that seat only, chat → posted as that seat. */
@@ -358,6 +438,7 @@ export class TableHost {
   private greet(seat: SeatRec): void {
     const t = seat.transport!;
     t.send({ t: 'welcome', me: seat.id });
+    t.send({ t: 'tableSize', size: this.size });
     t.send({ t: 'setup', setup: this.setupConfig });
     t.send({ t: 'chatLog', messages: this.chatHistory(), replace: true });
   }
@@ -380,9 +461,10 @@ export class TableHost {
     }
     if (this.game.inProgress) return 'started';
     // Between games, a dropped guest's seat is freed for a newcomer.
-    this.seats = this.seats.filter((s) => s.connected);
-    if (this.seats.length >= SESSION_PLAYERS) return 'full';
-    const seat = this.newSeat(this.freeSeatId(), 'remote', requested);
+    for (const s of this.seats.filter((x) => !x.connected)) this.unseat(s);
+    const id = this.openSeatId();
+    if (id === null) return 'full';
+    const seat = this.newSeat(id, 'remote', requested);
     seat.transport = t;
     this.greet(seat);
     this.insert(seat);
@@ -411,9 +493,10 @@ export class TableHost {
       const problem = validateSetup(setup);
       if (problem) return { ok: false, error: problem };
     }
-    const playing = this.seats.filter((s) => s.connected).sort((a, b) => a.order - b.order);
-    if (playing.length !== SESSION_PLAYERS) {
-      return { ok: false, error: `Waiting for players: ${SESSION_PLAYERS} are needed to start.` };
+    for (let id = 0; id < this.size; id++) {
+      const s = this.seats.find((x) => x.id === id);
+      if (!s) return { ok: false, error: `Waiting for players: all ${this.size} seats must be filled.` };
+      if (!s.connected) return { ok: false, error: `Waiting for ${s.name} to reconnect.` };
     }
     if (setup !== undefined) {
       this.setup = cloneSetup(setup);
@@ -424,16 +507,14 @@ export class TableHost {
       s.detachFeed?.();
       s.detachFeed = null;
     }
-    playing.forEach((s, i) => (s.id = i as PlayerId));
-    this.seats = playing;
+    this.seats.sort((a, b) => a.id - b.id);
     this.renameAll();
 
     // Play again: the captain passes to the next seat clockwise (R-play-again).
     const prev = this.game.captain;
-    const captain = prev === null ? undefined : (((prev + 1) % SESSION_PLAYERS) as PlayerId);
+    const captain = prev === null ? undefined : (((prev + 1) % this.size) as PlayerId);
     const seed = this.nextSeed();
     this.gamesStarted++;
-    for (const s of this.seats) s.transport?.send({ t: 'welcome', me: s.id });
     this.emitSeats();
     this.game.start({ seed, names: this.seats.map((s) => s.name), setup: this.setupConfig, captain });
     for (const s of this.seats) this.attachFeed(s);
@@ -448,6 +529,7 @@ export class TableHost {
     }
     for (const t of [...this.links]) t.close();
     this.seatSubs.clear();
+    this.sizeSubs.clear();
     this.statusSubs.clear();
     this.chatSubs.clear();
   }
@@ -465,14 +547,28 @@ export class TableHost {
     this.emitSeats();
   }
 
-  private freeSeatId(): PlayerId {
-    for (let id = 0; id < SESSION_PLAYERS; id++) if (!this.seats.some((s) => s.id === id)) return id as PlayerId;
-    throw new Error('No free seat');
+  private openSeatId(): PlayerId | null {
+    for (let id = 0; id < this.size; id++) if (!this.seats.some((s) => s.id === id)) return id as PlayerId;
+    return null;
+  }
+
+  /** Removes a seat record (and its feed / AI driver). Does not emit. */
+  private unseat(seat: SeatRec): void {
+    seat.detachFeed?.();
+    seat.detachFeed = null;
+    this.seats = this.seats.filter((s) => s !== seat);
+  }
+
+  /** Each AI seat's randomness; derived from the table seed so seeded tables replay identically. */
+  private aiRand(seat: PlayerId): () => number {
+    if (this.firstSeed === undefined) return Math.random;
+    return makeRng(((this.firstSeed ^ 0x5eed5eed) + (seat - 1) * 0x9e3779b1) | 0);
   }
 
   /** Names are recomputed only outside games; during a game they are fixed in the state. */
   private renameAll(): void {
     if (this.game.inProgress) return;
+    for (const s of this.seats) if (s.kind === 'ai') s.requested = aiSeatName(s.id, this.size);
     const byOrder = [...this.seats].sort((a, b) => a.order - b.order);
     uniqueNames(byOrder).forEach((name, i) => (byOrder[i].name = name));
   }

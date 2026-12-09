@@ -54,6 +54,10 @@ const MISS_WEIGHT = 0.3;
 const COST: Record<'scanner' | 'triple' | 'sweep' | 'probe', number> = { scanner: 0.5, triple: 0.3, sweep: 0.3, probe: 0.25 };
 /** Slots per value considered for multi-wire detectors. */
 const DETECTOR_TOP = 5;
+/** Most (value set, teammate) groups searched for detector cuts per decision. */
+const DETECTOR_GROUPS = 16;
+/** DP-state visits allowed for detector evaluation per decision (keeps 5-seat tables responsive). */
+const DETECTOR_BUDGET = 6_000_000;
 /** Value pairs considered for the probe combined with a detector. */
 const PROBE_PAIRS_TOP = 6;
 /** Switch on the Shock Absorber before a cut whose success chance is below this. */
@@ -292,7 +296,12 @@ function playTurn(view: PlayerView, rand: () => number): Intent | null {
   const bestPlain = Math.max(...candidates.map((c) => c.pSuccess));
   if (bestPlain < 0.97) {
     const Z = dp.partition();
+    // Work budget in DP-state visits: big tables (huge state spaces) evaluate fewer
+    // detector cuts, best groups first. Deterministic (no clocks).
+    let budget = DETECTOR_BUDGET;
     const evalTargets = (slots: Slot[], vals: CutValue[], detector: Detector, cost: number): void => {
+      if (budget <= 0) return;
+      budget -= 2 * dp.size;
       const ids = new Set(slots.map((s) => s.id));
       const none = dp.partition((s, k) => !ids.has(s.id) || !vals.includes(k.value as CutValue)) / Z;
       const allRed = slots.every((s) => pRed(s) > EPS) ? dp.partition((s, k) => !ids.has(s.id) || k.color === 'red') / Z : 0;
@@ -311,33 +320,42 @@ function playTurn(view: PlayerView, rand: () => number): Intent | null {
         .slice(0, PROBE_PAIRS_TOP);
       for (const { pr } of ranked) valueSets.push({ vals: [...pr], extra: COST.probe });
     }
+    // (value set, teammate) groups, best first; only the most promising are searched
+    // so bigger tables (more teammates) cost about the same as 2 players.
+    const groups: { vals: CutValue[]; extra: number; seat: PlayerId; top: Slot[]; score: number }[] = [];
     for (const { vals, extra } of valueSets) {
-      const noYellow = !vals.includes('yellow');
       for (const seat of view.seats) {
         if (seat.id === view.me) continue;
-        const top = model.slots
+        const ranked = model.slots
           .filter((s) => s.ref.player === seat.id)
           .map((s) => ({ s, p: pOf(s, vals) }))
           .filter((x) => x.p > EPS)
           .sort((a, b) => b.p - a.p)
-          .slice(0, DETECTOR_TOP)
-          .map((x) => x.s);
-        if (scanner) {
-          for (let i = 0; i < top.length; i++)
-            for (let j = i + 1; j < top.length; j++) evalTargets([top[i], top[j]], vals, 'scanner', COST.scanner + extra);
-        }
-        if (triple && noYellow) {
-          for (let i = 0; i < top.length; i++)
-            for (let j = i + 1; j < top.length; j++)
-              for (let k = j + 1; k < top.length; k++) evalTargets([top[i], top[j], top[k]], vals, 'triple', COST.triple + extra);
-        }
-        if (sweep && noYellow) {
-          for (const stand of model.stands) {
-            if (stand.seat !== seat.id) continue;
-            // A sweep must cover every uncut wire of the stand; all of them are hidden from me.
-            const uncut = seat.stands[stand.slots[0].ref.stand].filter((sv) => !sv.cut).length;
-            if (uncut === stand.slots.length) evalTargets(stand.slots, vals, 'sweep', COST.sweep + extra);
-          }
+          .slice(0, DETECTOR_TOP);
+        if (ranked.length === 0) continue;
+        const score = ranked.slice(0, 3).reduce((n, x) => n + x.p, 0);
+        groups.push({ vals, extra, seat: seat.id, top: ranked.map((x) => x.s), score });
+      }
+    }
+    groups.sort((a, b) => b.score - a.score);
+    for (const { vals, extra, seat: seatId, top } of groups.slice(0, DETECTOR_GROUPS)) {
+      const noYellow = !vals.includes('yellow');
+      const seat = view.seats[seatId];
+      if (scanner) {
+        for (let i = 0; i < top.length; i++)
+          for (let j = i + 1; j < top.length; j++) evalTargets([top[i], top[j]], vals, 'scanner', COST.scanner + extra);
+      }
+      if (triple && noYellow) {
+        for (let i = 0; i < top.length; i++)
+          for (let j = i + 1; j < top.length; j++)
+            for (let k = j + 1; k < top.length; k++) evalTargets([top[i], top[j], top[k]], vals, 'triple', COST.triple + extra);
+      }
+      if (sweep && noYellow) {
+        for (const stand of model.stands) {
+          if (stand.seat !== seat.id) continue;
+          // A sweep must cover every uncut wire of the stand; all of them are hidden from me.
+          const uncut = seat.stands[stand.slots[0].ref.stand].filter((sv) => !sv.cut).length;
+          if (uncut === stand.slots.length) evalTargets(stand.slots, vals, 'sweep', COST.sweep + extra);
         }
       }
     }
@@ -628,6 +646,11 @@ class Dp {
   private readonly strides: number[];
   private readonly finalState: number;
   private readonly nStands: number;
+
+  /** Number of DP states (cost of one pass is roughly proportional). */
+  get size(): number {
+    return this.dims.reduce((n, d) => n * d, 1);
+  }
 
   constructor(private readonly model: Model) {
     this.nStands = model.stands.length;

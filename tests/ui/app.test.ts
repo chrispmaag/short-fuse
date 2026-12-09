@@ -58,7 +58,7 @@ describe('app flows', () => {
     typeInto(root, 'name-input', 'Ada');
     click(root, 'preset-training');
     click(root, 'play-ai');
-    expect(api.startVsAI).toHaveBeenCalledWith({ setup: TRAINING, seed: 42, name: 'Ada' });
+    expect(api.startVsAI).toHaveBeenCalledWith({ setup: TRAINING, players: 2, seed: 42, name: 'Ada' });
     expect(api.hostOnline).not.toHaveBeenCalled();
     expect(q(root, 'table')).not.toBeNull();
     expect(app.session).toBe(sessions[0]);
@@ -88,7 +88,7 @@ describe('app flows', () => {
     typeInto(root, 'name-input', 'Ada');
     click(root, 'host-online');
     await flush();
-    expect(api.hostOnline).toHaveBeenCalledWith({ name: 'Ada', setup: STANDARD, seed: 7, kind: 'broadcast' });
+    expect(api.hostOnline).toHaveBeenCalledWith({ name: 'Ada', setup: STANDARD, players: 2, seed: 7, kind: 'broadcast' });
     const s = sessions[0];
     expect(q(root, 'waiting-room')).not.toBeNull();
     expect(q(root, 'share-link')!.textContent).toBe('http://localhost:5197/?join=H0STX&net=broadcast');
@@ -152,6 +152,46 @@ describe('app flows', () => {
     await flush();
     expect(q(root, 'lobby-error')!.textContent).toContain('table is full');
     expect((q(root, 'join-btn') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('player count reaches the factories and is remembered', async () => {
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    const { api } = makeApi();
+    const app = createApp(root, api, baseConfig({ storage }));
+    app.showLobby();
+    click(root, 'players-4');
+    click(root, 'play-ai');
+    expect(api.startVsAI.mock.calls[0][0]).toMatchObject({ players: 4 });
+    app.showLobby();
+    expect(q(root, 'players-4')!.getAttribute('aria-checked')).toBe('true');
+    click(root, 'players-5');
+    click(root, 'host-online');
+    await flush();
+    expect(api.hostOnline.mock.calls[0][0]).toMatchObject({ players: 5 });
+  });
+
+  it('waiting room: host resizes the table and adds AI through the session', async () => {
+    const { api } = makeApi();
+    const s = new FakeSession(null, { me: 0, status: 'waiting', host: true, size: 3, seats: [seat(0, 'Ada')] });
+    api.hostOnline.mockImplementationOnce(async () => ({ code: 'H0STX', session: s }));
+    createApp(root, api, baseConfig()).showLobby();
+    click(root, 'host-online');
+    await flush();
+    expect(q(root, 'seat-count')!.textContent).toBe('Seats 1/3');
+    click(root, 'table-size-4');
+    expect(s.setTableSize).toHaveBeenCalledWith(4);
+    s.resize(4);
+    expect(q(root, 'seat-count')!.textContent).toBe('Seats 1/4');
+    click(root, 'seat-ai-2');
+    expect(s.setSeatAI).toHaveBeenCalledWith(2, true);
+    s.tableResult = { ok: false, error: 'Seat 2 is taken.' };
+    click(root, 'seat-ai-3');
+    expect(q(root, 'start-error')!.textContent).toBe('Seat 2 is taken.');
+    s.seats([seat(0, 'Ada'), seat(1, 'Bob'), seat(2, 'AI 2', { isAI: true, isHost: false }), seat(3, 'AI 3', { isAI: true, isHost: false })]);
+    expect((q(root, 'start-btn') as HTMLButtonElement).disabled).toBe(false);
+    click(root, 'seat-ai-3');
+    expect(s.setSeatAI).toHaveBeenLastCalledWith(3, false);
   });
 
   it('remembers name and preset in storage', () => {

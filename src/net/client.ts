@@ -9,7 +9,9 @@
  * 'disconnected' once the link to the host is lost.
  */
 import {
+  MAX_PLAYERS,
   PRESETS,
+  SESSION_PLAYERS,
   type ChatMessage,
   type GameSession,
   type Intent,
@@ -20,7 +22,16 @@ import {
   type TableSeat,
 } from '../engine/types';
 import { cloneSetup } from '../engine/setup';
-import { CHAT_HISTORY_LIMIT, networkError, rejectMessage, sanitizeChat, type ActResult, type NetMessage } from './protocol';
+import {
+  CHAT_HISTORY_LIMIT,
+  networkError,
+  rejectMessage,
+  sanitizeChat,
+  sanitizeSeats,
+  sanitizeTableSize,
+  type ActResult,
+  type NetMessage,
+} from './protocol';
 import type { Transport } from './transport';
 
 export interface ClientOptions {
@@ -45,7 +56,9 @@ export function connectClient(transport: Transport, opts: ClientOptions): Promis
   let status: SessionStatus = 'waiting';
   let setup: SetupConfig = cloneSetup(PRESETS.find((p) => p.id === 'standard')!.setup);
   let chat: ChatMessage[] = [];
+  let tableSize = SESSION_PLAYERS;
   let nextId = 1;
+  const sizeSubs = new Set<(n: number) => void>();
   const viewSubs = new Set<(v: PlayerView) => void>();
   const seatSubs = new Set<(s: TableSeat[]) => void>();
   const statusSubs = new Set<(s: SessionStatus) => void>();
@@ -70,9 +83,17 @@ export function connectClient(transport: Transport, opts: ClientOptions): Promis
   };
 
   const session: GameSession = {
-    /** Current seat; can change once when the host compacts seats at start. */
+    /** Our seat (the lowest open seat when we joined). */
     get me(): PlayerId {
       return me ?? 1;
+    },
+    get tableSize(): number {
+      return tableSize;
+    },
+    onTableSize(cb) {
+      sizeSubs.add(cb);
+      cb(tableSize);
+      return () => sizeSubs.delete(cb);
     },
     get setupConfig(): SetupConfig {
       return cloneSetup(setup);
@@ -143,14 +164,25 @@ export function connectClient(transport: Transport, opts: ClientOptions): Promis
     transport.onMessage((msg: NetMessage) => {
       switch (msg.t) {
         case 'welcome':
+          if (typeof msg.me !== 'number' || !Number.isInteger(msg.me) || msg.me < 0 || msg.me >= MAX_PLAYERS) break;
           me = msg.me;
           maybeJoined();
           break;
-        case 'seats':
-          seats = msg.seats;
-          for (const cb of [...seatSubs]) cb(msg.seats);
+        case 'seats': {
+          const clean = sanitizeSeats(msg.seats);
+          if (!clean) break;
+          seats = clean;
+          for (const cb of [...seatSubs]) cb(clean.map((s) => ({ ...s })));
           maybeJoined();
           break;
+        }
+        case 'tableSize': {
+          const size = sanitizeTableSize(msg.size);
+          if (size === null || size === tableSize) break;
+          tableSize = size;
+          for (const cb of [...sizeSubs]) cb(size);
+          break;
+        }
         case 'view':
           latest = msg.view;
           me = msg.view.me;

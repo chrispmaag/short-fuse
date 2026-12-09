@@ -4,6 +4,8 @@ import { posLabel, valueLabel, wireText } from './rules';
 
 export interface WireTileOptions {
   ref: WireRef;
+  /** Owner's name for teammate wires at 3+ player tables ("Dee's wire A3"). */
+  owner?: string;
   /** null = face-down (hidden from me). */
   wire: Wire | null;
   cut: boolean;
@@ -26,8 +28,8 @@ export interface WireTileOptions {
 export const COLOR_GLYPH: Record<'yellow' | 'red', string> = { yellow: '◆', red: '▲' };
 export const COLOR_LETTER: Record<'yellow' | 'red', string> = { yellow: 'Y', red: 'R' };
 
-export function wireAriaLabel(o: Pick<WireTileOptions, 'ref' | 'wire' | 'cut' | 'mine' | 'tokens' | 'selected' | 'revealed' | 'last'>): string {
-  const parts = [`${o.mine ? 'Your' : 'Teammate'} wire ${posLabel(o.ref)}`];
+export function wireAriaLabel(o: Pick<WireTileOptions, 'ref' | 'owner' | 'wire' | 'cut' | 'mine' | 'tokens' | 'selected' | 'revealed' | 'last'>): string {
+  const parts = [`${o.mine ? 'Your' : o.owner ? `${o.owner}'s` : 'Teammate'} wire ${posLabel(o.ref)}`];
   if (o.cut) parts.push('cut');
   else if (o.revealed) parts.push('revealed');
   parts.push(o.wire ? wireText(o.wire) : 'hidden');

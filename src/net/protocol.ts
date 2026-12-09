@@ -5,7 +5,8 @@
  *                  {t:'act', id, intent}      submit an intent for the guest's own seat
  *                  {t:'chat', text}           say something at the table
  *   host → guest   {t:'welcome', me}          seat assignment
- *                  {t:'seats', seats}         the whole table (TableSeat[]) after every change
+ *                  {t:'seats', seats}         the filled seats (TableSeat[]) after every change
+ *                  {t:'tableSize', size}      number of seats (2..5), on join and after every change
  *                  {t:'setup', setup}         the setup the next start() will use
  *                  {t:'view', view}           latest PlayerView for the guest's seat
  *                  {t:'ack', id, result}      rule result for act `id` (sent after the view)
@@ -18,7 +19,9 @@
  */
 import {
   MAX_CHAT_LENGTH,
-  SESSION_PLAYERS,
+  MAX_NAME_LENGTH,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
   type ChatMessage,
   type CutValue,
   type Detector,
@@ -46,6 +49,7 @@ export type GuestToHost =
 export type HostToGuest =
   | { t: 'welcome'; me: PlayerId }
   | { t: 'seats'; seats: TableSeat[] }
+  | { t: 'tableSize'; size: number }
   | { t: 'setup'; setup: SetupConfig }
   | { t: 'view'; view: PlayerView }
   | { t: 'ack'; id: number; result: ActResult }
@@ -56,7 +60,7 @@ export type RejectReason = 'full' | 'started';
 
 /** User-facing text for a rejection (joinOnline rejects with an Error carrying this message). */
 export function rejectMessage(reason: string): string {
-  if (reason === 'full') return `This table is full (${SESSION_PLAYERS} players).`;
+  if (reason === 'full') return 'This table is full.';
   if (reason === 'started') return 'This game has already started.';
   return `The host refused the connection (${reason}).`;
 }
@@ -70,6 +74,36 @@ export function networkError(error: string): ActResult {
 }
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+
+/** A table size from an untrusted peer: an integer MIN_PLAYERS..MAX_PLAYERS, else null. */
+export function sanitizeTableSize(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= MIN_PLAYERS && raw <= MAX_PLAYERS ? raw : null;
+}
+
+/**
+ * A seat list from an untrusted host: well-formed entries only (id an integer
+ * 0..MAX_PLAYERS-1, unique), names cleaned; null if it is not an array.
+ */
+export function sanitizeSeats(raw: unknown): TableSeat[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: TableSeat[] = [];
+  for (const s of raw.slice(0, 64)) {
+    if (out.length >= MAX_PLAYERS) break;
+    if (!s || typeof s !== 'object') continue;
+    const r = s as Record<string, unknown>;
+    const id = r.id;
+    if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id >= MAX_PLAYERS || out.some((x) => x.id === id)) continue;
+    out.push({
+      id: id as PlayerId,
+      // eslint-disable-next-line no-control-regex
+      name: typeof r.name === 'string' ? r.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, MAX_NAME_LENGTH) : '',
+      isHost: r.isHost === true,
+      isAI: r.isAI === true,
+      connected: r.connected === true,
+    });
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
 
 function sanitizeOwnRef(raw: unknown): OwnRef | null {
   if (!raw || typeof raw !== 'object') return null;

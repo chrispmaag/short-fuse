@@ -19,7 +19,8 @@ import {
   seatName,
   setupSummary,
   soloValues,
-  teammateOf,
+  othersClockwise,
+  teammateWord,
   tokensAt,
   valueId,
   valueLabel,
@@ -33,7 +34,7 @@ export type { TableHandlers, UiState } from './state';
 /** Full re-render of the main table area for one PlayerView. All player text goes through textContent. */
 export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, handlers: TableHandlers): void {
   clear(root);
-  const mate = teammateOf(view);
+  const others = othersClockwise(view);
   const myTurn = view.current === view.me && view.phase !== 'over';
   const myMove = isMyMove(view);
   const last = new Set(view.phase === 'over' ? [] : lastTurnRefs(view).map(refKey));
@@ -49,7 +50,11 @@ export function renderTable(root: HTMLElement, view: PlayerView, ui: UiState, ha
     renderHud(view),
     view.phase === 'over' ? renderOutcome(view, ui, handlers) : null,
     ui.connection === 'disconnected' && view.phase !== 'over' ? renderDisconnected(handlers) : null,
-    renderSeat(view, mate, 'top', ui, handlers, last),
+    h(
+      'div',
+      { class: `others others-${others.length}`, testid: 'others' },
+      others.map((p, k) => renderSeat(view, p, 'top', ui, handlers, last, k + 1)),
+    ),
     renderTrack(view),
     renderEquipmentRow(view, ui, handlers),
     renderSeat(view, view.me, 'bottom', ui, handlers, last),
@@ -157,17 +162,37 @@ function wireClickable(view: PlayerView, ui: UiState, ref: WireRef, slot: SlotVi
   return !mine;
 }
 
-function renderSeat(view: PlayerView, p: PlayerId, pos: 'top' | 'bottom', ui: UiState, handlers: TableHandlers, last: Set<string>): HTMLElement {
+function renderSeat(
+  view: PlayerView,
+  p: PlayerId,
+  pos: 'top' | 'bottom',
+  ui: UiState,
+  handlers: TableHandlers,
+  last: Set<string>,
+  /** Turns after mine (1 = plays right after me); 0 for my own seat. */
+  order = 0,
+): HTMLElement {
   const seat = view.seats[p];
   const mine = p === view.me;
   const isCurrent = view.current === p && view.phase !== 'over';
   const name = seatName(view, p);
+  const isAI = ui.seats.find((s) => s.id === p)?.isAI ?? false;
+  const compact = view.playerCount > 2 && !mine;
 
   const head = h(
     'div',
     { class: 'seat-head' },
     h('span', { class: `turn-dot${isCurrent ? ' is-on' : ''}`, 'aria-hidden': 'true' }),
+    view.playerCount > 2
+      ? h('span', {
+          class: 'seat-order',
+          testid: `seat-order-${p}`,
+          title: mine ? 'You' : order === 1 ? 'Plays right after you' : `Plays ${order} turns after you`,
+          text: mine ? '•' : `+${order}`,
+        })
+      : null,
     h('h2', { class: 'seat-name', testid: `seat-name-${p}` }, name, mine ? h('span', { class: 'you', text: ' (you)' }) : null),
+    isAI ? h('span', { class: 'badge badge-ai', testid: `ai-${p}`, text: 'AI' }) : null,
     seat?.isCaptain ? h('span', { class: 'badge badge-captain', testid: `captain-${p}`, title: 'Captain: starts the round', text: '★ Captain' }) : null,
     h('span', {
       class: `badge badge-scanner${seat?.scannerUsed ? ' is-used' : ''}`,
@@ -191,6 +216,7 @@ function renderSeat(view: PlayerView, p: PlayerId, pos: 'top' | 'bottom', ui: Ui
         : ui.targets.some((t) => sameRef(t, ref));
       const tile = renderWireTile({
         ref,
+        owner: compact ? name : undefined,
         wire,
         cut: slot.cut,
         mine,
@@ -228,7 +254,7 @@ function renderSeat(view: PlayerView, p: PlayerId, pos: 'top' | 'bottom', ui: Ui
   return h(
     'section',
     {
-      class: `seat seat-${pos}${mine ? ' is-me' : ''}${isCurrent ? ' is-current' : ''}${mine && isMyMove(view) ? ' is-acting' : ''}`,
+      class: `seat seat-${pos}${compact ? ' is-compact' : ''}${mine ? ' is-me' : ''}${isCurrent ? ' is-current' : ''}${mine && isMyMove(view) ? ' is-acting' : ''}`,
       testid: `seat-${p}`,
       'aria-label': mine ? 'Your stands' : `${name}'s stands`,
     },
@@ -299,7 +325,9 @@ function renderTrack(view: PlayerView): HTMLElement {
 // ---------------------------------------------------------------------------
 
 function controlHint(view: PlayerView, ui: UiState): string {
-  const mate = seatName(view, teammateOf(view));
+  const mate = teammateWord(view);
+  const several = othersClockwise(view).length > 1;
+  const one = several ? 'one teammate' : mate;
   if (view.phase === 'over') return '';
   if (view.pending) {
     const chooser = seatName(view, view.pending.chooser);
@@ -315,17 +343,17 @@ function controlHint(view: PlayerView, ui: UiState): string {
   }
   if (view.phase === 'setup') {
     return view.current === view.me
-      ? `Click one of your blue wires to place your info token. ${mate} will see its value.`
+      ? `Click one of your blue wires to place your info token. ${several ? 'Your teammates' : mate} will see its value.`
       : `${seatName(view, view.current)} is placing an info token…`;
   }
   if (ui.equip) return '';
   if (view.current !== view.me) return `${seatName(view, view.current)} is deciding…`;
   if (heldValues(view).length === 0) return canRevealReds(view) ? 'Only red wires left in your hand: reveal them.' : 'Nothing to cut.';
   if (ui.targets.length === 0) {
-    if (ui.detector === 'scanner') return `Dual Scanner on: pick two of ${mate}'s hidden wires.`;
-    if (ui.detector === 'triple') return `Triple Scanner on: pick three of ${mate}'s hidden wires.`;
-    if (ui.detector === 'sweep') return `Stand Sweep on: click any wire of one of ${mate}'s stands.`;
-    return `Pick one of ${mate}'s hidden wires to cut.`;
+    if (ui.detector === 'scanner') return `Dual Scanner on: pick two hidden wires of ${one}.`;
+    if (ui.detector === 'triple') return `Triple Scanner on: pick three hidden wires of ${one}.`;
+    if (ui.detector === 'sweep') return `Stand Sweep on: click any wire of ${several ? 'a teammate’s stand' : `one of ${mate}'s stands`}.`;
+    return several ? 'Pick a hidden wire of any teammate to cut.' : `Pick one of ${mate}'s hidden wires to cut.`;
   }
   if (!targetsComplete(view, ui)) {
     const left = targetsNeeded(ui.detector) - ui.targets.length;
@@ -438,7 +466,9 @@ function valueButton(v: CutValue, on: boolean, testid: string, busy: boolean, on
 
 function renderPicker(view: PlayerView, ui: UiState, handlers: TableHandlers): HTMLElement {
   const ready = cutReady(view, ui);
-  const targets = ui.targets.map(posLabel).join(' + ');
+  // Several teammates: say whose wires ("AI 3's A5"); all targets share one seat.
+  const owner = othersClockwise(view).length > 1 && ui.targets.length ? `${seatName(view, ui.targets[0].player)}'s ` : '';
+  const targets = owner + ui.targets.map(posLabel).join(' + ');
   const named = ui.value === null ? '' : ui.probe && ui.value2 !== null ? `${valueLabel(ui.value)} or ${valueLabel(ui.value2)}` : valueLabel(ui.value);
   const confirmText = ui.value === null ? 'Cut' : ui.detector ? `${DETECTOR_LABEL[ui.detector]} ${targets} for ${named}` : `Cut ${targets} as ${named}`;
 

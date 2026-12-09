@@ -48,6 +48,20 @@ export function valueId(v: CutValue): string {
   return String(v);
 }
 
+/** Other seats in clockwise (turn) order, starting with the seat after me. */
+export function othersClockwise(view: PlayerView): PlayerId[] {
+  const n = view.seats.length || view.playerCount;
+  const out: PlayerId[] = [];
+  for (let k = 1; k < n; k++) out.push(((view.me + k) % n) as PlayerId);
+  return out;
+}
+
+/** "Bob" with one teammate, "a teammate" with several. */
+export function teammateWord(view: PlayerView): string {
+  const others = othersClockwise(view);
+  return others.length === 1 ? seatName(view, others[0]) : 'a teammate';
+}
+
 export function teammateOf(view: PlayerView): PlayerId {
   const other = view.seats.find((s) => s.id !== view.me);
   return (other?.id ?? ((view.me + 1) % view.playerCount)) as PlayerId;

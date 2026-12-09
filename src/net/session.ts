@@ -1,29 +1,29 @@
 /**
  * Session factory: the only networking API the UI needs.
  *
- *   startVsAI   – in-page host; human = seat 0, AI = seat 1, game starts at once
- *   hostOnline  – in-page host = seat 0; one guest joins the waiting room,
- *                 then the host calls session.start()
+ *   startVsAI   – in-page host; human = seat 0, AI in seats 1..players-1, game starts at once
+ *   hostOnline  – in-page host = seat 0 of a 2–5 seat table; guests take the lowest
+ *                 open seat, the host may add AI seats, then calls session.start()
  *   joinOnline  – guest; talks to a remote host over PeerJS or BroadcastChannel
  *
  * Every GameSession.subscribe / onStatus / onSeats / onChat call fires
  * immediately with the latest value (if any) and then on every change.
  * onChat always receives the FULL chat history (oldest first), never a delta.
  */
-import type {
-  ChatMessage,
-  GameSession,
-  GameState,
-  Intent,
-  PlayerId,
-  PlayerView,
-  SetupConfig,
-  StartResult,
-  TransportKind,
+import {
+  SESSION_PLAYERS,
+  type ChatMessage,
+  type GameSession,
+  type GameState,
+  type Intent,
+  type PlayerId,
+  type PlayerView,
+  type SetupConfig,
+  type StartResult,
+  type TransportKind,
 } from '../engine/types';
-import { makeRng } from '../engine/rng';
 import { validateSetup } from '../engine/setup';
-import { TableHost } from './host';
+import { AI_PARTNER_NAME, TableHost } from './host';
 import { connectClient } from './client';
 import { networkError, type ActResult } from './protocol';
 import { withHeartbeat, type HeartbeatOptions, type Transport, type TransportListener } from './transport';
@@ -76,9 +76,23 @@ function hostSession(table: TableHost, onDispose: () => void): GameSession {
     };
   };
   return {
-    // The host is always seat 0 (compaction keeps join order and the host joined first).
+    // The host is always seat 0.
     get me(): PlayerId {
       return 0;
+    },
+    get tableSize(): number {
+      return table.tableSize;
+    },
+    onTableSize(cb: (size: number) => void) {
+      return track(table.onTableSize(cb));
+    },
+    setTableSize(size: number) {
+      if (disposed) return { ok: false, error: 'This game has been closed.' };
+      return table.setTableSize(size);
+    },
+    setSeatAI(seat: PlayerId, ai: boolean) {
+      if (disposed) return { ok: false, error: 'This game has been closed.' };
+      return table.setSeatAI(seat, ai);
     },
     get setupConfig(): SetupConfig {
       return table.setupConfig;
@@ -126,20 +140,32 @@ function hostSession(table: TableHost, onDispose: () => void): GameSession {
 
 export interface VsAIOptions {
   setup: SetupConfig;
+  /** Table size 2..5 (default 2): the human in seat 0, AI in every other seat. */
+  players?: number;
   seed?: number;
   name?: string;
   /** Delay before each AI move, in ms (default 700). */
   aiDelayMs?: number;
 }
 
-export const AI_NAME = 'AI Partner';
+/** Name of the single AI at a 2-seat table ("AI 1", "AI 2", … at bigger tables). */
+export const AI_NAME = AI_PARTNER_NAME;
 
-/** Human = seat 0, AI teammate = seat 1; the game starts immediately. start() = play again. */
+/** Human = seat 0, AI teammates in the other seats; the game starts immediately. start() = play again. */
 export function startVsAI(opts: VsAIOptions): GameSession {
   const seed = opts.seed ?? randomSeed();
-  const table = new TableHost({ hostName: opts.name?.trim() || 'You', setup: opts.setup, seed });
-  // The AI's own randomness is derived from the seed so ?seed=N games replay identically.
-  table.addAI(AI_NAME, { rand: makeRng(seed ^ 0x5eed5eed), delayMs: opts.aiDelayMs ?? 700 });
+  const table = new TableHost({
+    hostName: opts.name?.trim() || 'You',
+    setup: opts.setup,
+    seed,
+    tableSize: opts.players ?? SESSION_PLAYERS,
+    aiDelayMs: opts.aiDelayMs,
+  });
+  // AI randomness is derived from the seed (per seat) so ?seed=N games replay identically.
+  for (let seat = 1; seat < table.tableSize; seat++) {
+    const r = table.setSeatAI(seat, true);
+    if (!r.ok) throw new Error(r.error);
+  }
   const res = table.start();
   if (!res.ok) throw new Error(res.error);
   return hostSession(table, () => {});
@@ -152,7 +178,11 @@ export function startVsAI(opts: VsAIOptions): GameSession {
 export interface HostWithListenerOptions {
   name: string;
   setup: SetupConfig;
+  /** Table size 2..5 (default 2). */
+  players?: number;
   seed?: number;
+  /** Delay before each AI move, in ms (default 700). */
+  aiDelayMs?: number;
   heartbeat?: HeartbeatOptions | null;
 }
 
@@ -161,7 +191,7 @@ export interface HostWithListenerOptions {
  * host calls start(); see TableHost for seat rules.
  */
 export function hostWithListener(listener: TransportListener, opts: HostWithListenerOptions): GameSession {
-  const table = new TableHost({ hostName: opts.name, setup: opts.setup, seed: opts.seed });
+  const table = new TableHost({ hostName: opts.name, setup: opts.setup, seed: opts.seed, tableSize: opts.players, aiDelayMs: opts.aiDelayMs });
   const unsubConn = listener.onConnection((raw) => {
     table.accept(opts.heartbeat ? withHeartbeat(raw, opts.heartbeat) : raw);
   });
@@ -174,7 +204,10 @@ export function hostWithListener(listener: TransportListener, opts: HostWithList
 export interface HostOnlineOptions {
   name: string;
   setup: SetupConfig;
+  /** Table size 2..5 (default 2). */
+  players?: number;
   seed?: number;
+  aiDelayMs?: number;
   kind: TransportKind;
   code?: string;
 }
@@ -189,7 +222,14 @@ export async function hostOnline(opts: HostOnlineOptions): Promise<{ code: strin
       const listener = opts.kind === 'peer' ? await peerListen(code) : broadcastListen(code);
       return {
         code,
-        session: hostWithListener(listener, { name: opts.name, setup: opts.setup, seed: opts.seed, heartbeat: HEARTBEAT }),
+        session: hostWithListener(listener, {
+          name: opts.name,
+          setup: opts.setup,
+          players: opts.players,
+          seed: opts.seed,
+          aiDelayMs: opts.aiDelayMs,
+          heartbeat: HEARTBEAT,
+        }),
       };
     } catch (err) {
       // A random code that happens to be taken: just pick another.

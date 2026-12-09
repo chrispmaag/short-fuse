@@ -10,6 +10,7 @@ import type {
   SetupConfig,
   SlotView,
   StartResult,
+  TableResult,
   TableSeat,
   Wire,
 } from '../../src/engine/types';
@@ -207,6 +208,8 @@ export interface FakeOptions {
   /** Give the session a start() (host / vs-AI). */
   host?: boolean;
   setup?: SetupConfig;
+  /** Table size (exposes tableSize/onTableSize; with `host`, also setTableSize/setSeatAI). */
+  size?: number;
 }
 
 /** A scriptable in-memory GameSession. Like the real one, subscribe/onStatus/onSeats/onChat fire immediately. */
@@ -218,6 +221,12 @@ export class FakeSession implements GameSession {
   nextResult: ActResult = { ok: true };
   startResult: StartResult = { ok: true };
   start?: Mock<(setup?: SetupConfig) => StartResult>;
+  setTableSize?: Mock<(size: number) => TableResult>;
+  setSeatAI?: Mock<(seat: PlayerId, ai: boolean) => TableResult>;
+  tableResult: TableResult = { ok: true };
+  tableSize?: number;
+  onTableSize?: (cb: (size: number) => void) => () => void;
+  private sizeCbs = new Set<(n: number) => void>();
   setupConfig: SetupConfig;
   private viewCbs = new Set<(v: PlayerView) => void>();
   private statusCbs = new Set<(s: SessionStatus) => void>();
@@ -235,6 +244,22 @@ export class FakeSession implements GameSession {
     this.currentSeats = opts.seats ?? [];
     this.setupConfig = opts.setup ?? SETUP;
     if (opts.host) this.start = vi.fn(() => this.startResult);
+    if (opts.size !== undefined) {
+      this.tableSize = opts.size;
+      this.onTableSize = (cb) => {
+        this.sizeCbs.add(cb);
+        cb(this.tableSize!);
+        return () => this.sizeCbs.delete(cb);
+      };
+      if (opts.host) {
+        this.setTableSize = vi.fn(() => this.tableResult);
+        this.setSeatAI = vi.fn(() => this.tableResult);
+      }
+    }
+  }
+  resize(n: number): void {
+    this.tableSize = n;
+    [...this.sizeCbs].forEach((cb) => cb(n));
   }
 
   subscribe(cb: (view: PlayerView) => void): () => void {
@@ -306,3 +331,54 @@ export const flush = () => new Promise((r) => setTimeout(r, 0));
 export function card(id: EquipmentId, extra: Partial<{ used: boolean; unlocked: boolean }> = {}): PlayerView['equipment'][number] {
   return { id, value: EQUIPMENT.find((e) => e.id === id)!.value, used: false, unlocked: true, ...extra };
 }
+
+/**
+ * A 3–5 seat table built from hands (one entry per seat: its stands). Nothing cut yet.
+ * Hands are only visible for `me`; `names[i]` names seat i.
+ */
+export function makeMultiView(hands: Spec[][][], me: PlayerId, names: string[], overrides: Partial<PlayerView> = {}): PlayerView {
+  const n = hands.length;
+  const captain = (overrides.captain ?? 0) as PlayerId;
+  return {
+    ...makeView(),
+    me,
+    playerCount: n,
+    seats: hands.map((hand, p) => ({
+      id: p as PlayerId,
+      name: names[p],
+      isCaptain: p === captain,
+      stands: slots(hand, [], p === me),
+      scannerUsed: false,
+      remaining: hand.flat().length,
+    })),
+    infoTokens: [],
+    captain,
+    current: me,
+    turn: 4,
+    mistakes: 0,
+    mistakeLimit: n,
+    log: [],
+    equipment: [],
+    labels: [],
+    ...overrides,
+  };
+}
+
+/** 4 seats, one stand each. Me = seat 1 ("Cy"); clockwise after me: Dee (2), Eli (3), Ana (0). */
+export const HANDS4: Spec[][][] = [
+  [[1, 2, 3, 4, 4]],
+  [[1, 2, 'Y2', 3, 4]],
+  [[1, 2, 3, 'R3', 4]],
+  [[1, 2, 'Y3', 3]],
+];
+export const NAMES4 = ['Ana', 'Cy', 'Dee', 'Eli'];
+
+/** 5 seats, one stand each. Me = seat 0 ("Ana"). */
+export const HANDS5: Spec[][][] = [
+  [[1, 2, 3, 4]],
+  [[1, 2, 'Y2', 4]],
+  [[1, 3, 'R3', 4]],
+  [[2, 3, 'Y3', 4]],
+  [[1, 2, 3]],
+];
+export const NAMES5 = ['Ana', 'Bob', 'Cy', 'Dee', 'Eli'];

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decideAI } from '../../src/engine/ai';
 import { legalIntents } from '../../src/engine/game';
 import { makeRng } from '../../src/engine/rng';
@@ -19,7 +19,7 @@ import {
   type WireRef,
 } from '../../src/engine/types';
 import { createMemoryListener, createMemoryPair, withHeartbeat, type MemoryEnd, type Transport } from '../../src/net/transport';
-import { sanitizeChat, sanitizeIntent, type NetMessage } from '../../src/net/protocol';
+import { sanitizeChat, sanitizeIntent, sanitizeSeats, sanitizeTableSize, type NetMessage } from '../../src/net/protocol';
 import { cleanName, uniqueNames } from '../../src/net/host';
 import {
   AI_NAME,
@@ -81,9 +81,15 @@ interface Table {
   join(name: string): Promise<Tracked>;
 }
 
-async function openTable(seed: number | undefined, guestNames: string[], setup: SetupConfig = STD, hostName = 'Hosty'): Promise<Table> {
+async function openTable(
+  seed: number | undefined,
+  guestNames: string[],
+  setup: SetupConfig = STD,
+  hostName = 'Hosty',
+  extra: { players?: number; aiDelayMs?: number } = {},
+): Promise<Table> {
   const listener = createMemoryListener();
-  const hostSession = hostWithListener(listener, { name: hostName, setup, seed });
+  const hostSession = hostWithListener(listener, { name: hostName, setup, seed, ...extra });
   disposers.push(() => hostSession.dispose());
   const table: Table = {
     listener,
@@ -368,7 +374,7 @@ describe('online table (in-memory transport)', () => {
     const views = t.inboxes[0].filter((m): m is Extract<NetMessage, { t: 'view' }> => m.t === 'view').map((m) => m.view);
     expect(views.length).toBeGreaterThan(5);
     for (const v of views) expectPrivateView(v);
-    expect(new Set(t.inboxes[0].map((m) => m.t))).toEqual(new Set(['welcome', 'setup', 'chatLog', 'seats', 'view', 'ack']));
+    expect(new Set(t.inboxes[0].map((m) => m.t))).toEqual(new Set(['welcome', 'tableSize', 'setup', 'chatLog', 'seats', 'view', 'ack']));
   });
 
   it('views reach the guest before the ack of its action', async () => {
@@ -945,5 +951,227 @@ describe('BroadcastChannel sessions', () => {
     const t: Transport = broadcastConnect('ZZZZZ');
     await expect(joinWithTransport(t, { name: 'x', joinTimeoutMs: 100 })).rejects.toThrow(/Timed out/);
     expect(t.closed).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// v4: 2–5 seat tables
+// ---------------------------------------------------------------------------
+
+/**
+ * Drives the human sessions with decideAI until the host's game is over; AI seats
+ * (no session in `humans`) play by themselves on the host.
+ */
+async function playHumansToEnd(host: Tracked, humans: Tracked[], seed: number): Promise<void> {
+  const rands = humans.map((_, i) => makeRng(seed * 31 + i));
+  for (let step = 0; step < 5000 && host.session.debugState!()!.phase !== 'over'; step++) {
+    const actor = actorOf(host.session.debugState!()!);
+    const i = humans.findIndex((p) => p.session.me === actor);
+    if (i < 0 || humans[i].view()?.turn !== host.session.debugState!()!.turn) {
+      await flush(1);
+      continue;
+    }
+    const view = humans[i].view()!;
+    expectPrivateView(view);
+    const intent = decideAI(view, rands[i]);
+    expect(intent).not.toBeNull();
+    expect(await humans[i].session.act(intent!)).toEqual({ ok: true });
+    await flush();
+  }
+  expect(host.session.debugState!()!.phase).toBe('over');
+}
+
+describe('v4 tables of 2–5 seats', () => {
+  it('protocol: table sizes and seat lists from the host are sanitized', () => {
+    expect([2, 3, 4, 5].map(sanitizeTableSize)).toEqual([2, 3, 4, 5]);
+    for (const bad of [1, 6, 2.5, '3', null, NaN]) expect(sanitizeTableSize(bad)).toBeNull();
+    expect(sanitizeSeats('x')).toBeNull();
+    expect(
+      sanitizeSeats([
+        { id: 2, name: 'AI\u00002', isHost: 0, isAI: true, connected: true, extra: 1 },
+        { id: 0, name: 'Hosty', isHost: true, isAI: false, connected: true },
+        { id: 2, name: 'dupe' },
+        { id: 7, name: 'far' },
+        { id: 1.5 },
+        null,
+        { id: 1, name: 'x'.repeat(99) },
+      ]),
+    ).toEqual([
+      { id: 0, name: 'Hosty', isHost: true, isAI: false, connected: true },
+      { id: 1, name: 'x'.repeat(MAX_NAME_LENGTH), isHost: false, isAI: false, connected: false },
+      { id: 2, name: 'AI 2', isHost: false, isAI: true, connected: true },
+    ]);
+  });
+
+  it('a guest ignores a malformed table size or seat id from the host', async () => {
+    const [guestEnd, hostEnd] = createMemoryPair();
+    hostEnd.onMessage((m) => {
+      if ((m as { t: string }).t !== 'hello') return;
+      hostEnd.send({ t: 'welcome', me: 9 } as unknown as NetMessage);
+      hostEnd.send({ t: 'welcome', me: 2 });
+      hostEnd.send({ t: 'tableSize', size: 4 });
+      hostEnd.send({ t: 'tableSize', size: 99 });
+      hostEnd.send({ t: 'seats', seats: [{ id: 0, name: 'H', isHost: true, isAI: false, connected: true }] });
+    });
+    const g = await joinWithTransport(guestEnd, { name: 'G' });
+    disposers.push(() => g.dispose());
+    await flush();
+    expect(g.me).toBe(2);
+    expect(g.tableSize).toBe(4);
+    const sizes: number[] = [];
+    g.onTableSize!((n) => sizes.push(n));
+    expect(sizes).toEqual([4]);
+  });
+
+  it('seats: lowest open seat, AI seats, resizing, full tables and start rules', async () => {
+    const t = await openTable(5, [], STD, 'Hosty', { players: 3, aiDelayMs: 0 });
+    const h = t.host.session;
+    const sizes: number[] = [];
+    h.onTableSize!((n) => sizes.push(n));
+    expect(h.tableSize).toBe(3);
+
+    const ann = await t.join('Ann');
+    expect(ann.session.me).toBe(1);
+    expect(ann.session.tableSize).toBe(3);
+    const annSizes: number[] = [];
+    ann.session.onTableSize!((n) => annSizes.push(n));
+
+    // setSeatAI rules.
+    expect(h.setSeatAI!(0, true)).toMatchObject({ ok: false });
+    expect(h.setSeatAI!(1, true)).toMatchObject({ ok: false });
+    expect(h.setSeatAI!(1, false)).toMatchObject({ ok: false });
+    expect(h.setSeatAI!(3, true)).toMatchObject({ ok: false });
+    expect(h.setSeatAI!(-1 as PlayerId, true)).toMatchObject({ ok: false });
+    expect(h.setSeatAI!(2, true)).toEqual({ ok: true });
+    await flush();
+    expect(ann.seats()!.map((s) => [s.id, s.name, s.isAI])).toEqual([
+      [0, 'Hosty', false],
+      [1, 'Ann', false],
+      [2, 'AI 2', true],
+    ]);
+    await expect(t.join('Bob')).rejects.toThrow(/full/);
+
+    // Removing the AI opens the seat; a newcomer takes the lowest open seat.
+    expect(h.setSeatAI!(2, false)).toEqual({ ok: true });
+    const bob = await t.join('Bob');
+    expect(bob.session.me).toBe(2);
+    ann.session.dispose();
+    await flush();
+    const cat = await t.join('Cat');
+    expect(cat.session.me).toBe(1);
+
+    // Resizing never drops a seated human.
+    expect(h.setTableSize!(2)).toMatchObject({ ok: false });
+    for (const bad of [1, 6, 3.5]) expect(h.setTableSize!(bad)).toMatchObject({ ok: false });
+    expect(h.setTableSize!(4)).toEqual({ ok: true });
+    await flush();
+    expect(sizes).toEqual([3, 4]);
+    expect(cat.session.tableSize).toBe(4);
+    expect(h.start!()).toMatchObject({ ok: false, error: expect.stringMatching(/4 seats/) });
+    expect(h.setSeatAI!(3, true)).toEqual({ ok: true });
+    expect(h.setTableSize!(3)).toEqual({ ok: true }); // the AI above the new size goes
+    expect(t.host.seats()!.map((s) => s.id)).toEqual([0, 1, 2]);
+    expect(h.setTableSize!(4)).toEqual({ ok: true });
+    expect(h.setSeatAI!(3, true)).toEqual({ ok: true });
+    expect(t.host.seats()!.find((s) => s.id === 3)).toMatchObject({ name: 'AI 3', isAI: true, connected: true });
+
+    expect(h.start!()).toEqual({ ok: true });
+    await flush();
+    const s = h.debugState!()!;
+    expect(s.players.map((p) => p.name)).toEqual(['Hosty', 'Cat', 'Bob', 'AI 3']);
+    expect(s.players.map((p) => p.stands.length)).toEqual([1, 1, 1, 1]);
+    expect(cat.view()!.me).toBe(1);
+    expect(bob.view()!.me).toBe(2);
+    // Nothing changes during a game; nobody new can join.
+    expect(h.setSeatAI!(3, false)).toMatchObject({ ok: false });
+    expect(h.setTableSize!(5)).toMatchObject({ ok: false });
+    await expect(t.join('Dan')).rejects.toThrow(/started/);
+  });
+
+  it('online: host + 2 guests + 1 AI seat play a 4-seat game to the end, then play again', async () => {
+    const errors = vi.spyOn(console, 'error');
+    const t = await openTable(8, ['Ann', 'Bob'], STD, 'Hosty', { players: 4, aiDelayMs: 0 });
+    expect(t.host.session.setSeatAI!(3, true)).toEqual({ ok: true });
+    expect(t.host.session.start!()).toEqual({ ok: true });
+    await flush();
+    const humans = [t.host, ...t.guests];
+    await playHumansToEnd(t.host, humans, 8);
+    const end = t.host.session.debugState!()!;
+    expect(end.players).toHaveLength(4);
+    expect(end.log.some((e) => 'player' in e && e.player === 3)).toBe(true);
+    for (const g of t.guests) expect(g.view()!.phase).toBe('over');
+    expect(t.host.session.start!()).toEqual({ ok: true });
+    expect(t.host.session.debugState!()!.captain).toBe((end.captain + 1) % 4);
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  it('vs-AI with 4 seats: AI 1–3 play in turn order (aiDelayMs 0) and the game ends', async () => {
+    const errors = vi.spyOn(console, 'error');
+    const session = startVsAI({ setup: STD, players: 4, seed: 12, aiDelayMs: 0 });
+    disposers.push(() => session.dispose());
+    const t = track(session);
+    expect(session.tableSize).toBe(4);
+    expect(t.seats()!.map((s) => [s.name, s.isAI])).toEqual([
+      ['You', false],
+      ['AI 1', true],
+      ['AI 2', true],
+      ['AI 3', true],
+    ]);
+    // Every logged move was made by the seat whose move it was.
+    const moves: { by: PlayerId; due: PlayerId }[] = [];
+    let prev = session.debugState!()!;
+    session.subscribe(() => {
+      const s = session.debugState!()!;
+      const e = s.log.at(-1);
+      if (s.log.length > prev.log.length && e && 'player' in e && e.type !== 'equipment') moves.push({ by: e.player, due: actorOf(prev) });
+      prev = s;
+    });
+    await playHumansToEnd({ session } as Tracked, [t], 12);
+    expect(moves.length).toBeGreaterThan(10);
+    for (const m of moves) expect(m.by).toBe(m.due);
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  it('vs-AI table sizes 2–5: seat names, stand split and limits', () => {
+    for (const players of [2, 3, 4, 5]) {
+      const session = startVsAI({ setup: STD, players, seed: 3, aiDelayMs: 60000 });
+      const s = session.debugState!()!;
+      expect(s.players).toHaveLength(players);
+      expect(s.players[1].name).toBe(players === 2 ? AI_NAME : 'AI 1');
+      expect(s.equipment).toHaveLength(players);
+      expect(projectView(s, 0).mistakeLimit).toBe(players);
+      session.dispose();
+    }
+    expect(() => startVsAI({ setup: STD, players: 6 })).toThrow();
+  });
+
+  it('play again at 3 seats passes the captain clockwise', async () => {
+    const session = startVsAI({ setup: setupOf('training'), players: 3, seed: 4, aiDelayMs: 0 });
+    disposers.push(() => session.dispose());
+    const t = track(session);
+    const captains: PlayerId[] = [];
+    for (let game = 0; game < 4; game++) {
+      captains.push(session.debugState!()!.captain);
+      await playHumansToEnd({ session } as Tracked, [t], 40 + game);
+      expect(session.start!()).toEqual({ ok: true });
+    }
+    for (let i = 1; i < captains.length; i++) expect(captains[i]).toBe((captains[i - 1] + 1) % 3);
+  });
+
+  it('a dropped guest at a 3-seat table keeps the seat and rejoins by name', async () => {
+    const t = await openTable(6, ['Ann', 'Bob'], setupOf('training'), 'Hosty', { players: 3 });
+    expect(t.host.session.start!()).toEqual({ ok: true });
+    await flush();
+    t.guests[0].session.dispose();
+    await flush();
+    expect(t.host.seats()!.find((s) => s.id === 1)).toMatchObject({ name: 'Ann', connected: false });
+    await expect(t.join('Zed')).rejects.toThrow(/started/);
+    const back = await t.join('ann');
+    expect(back.session.me).toBe(1);
+    await flush();
+    expect(back.view()!.me).toBe(1);
+    expect(t.host.seats()!.find((s) => s.id === 1)).toMatchObject({ connected: true });
   });
 });

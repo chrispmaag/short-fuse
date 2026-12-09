@@ -1,4 +1,4 @@
-import { BLUE_MAX, COLORED_KINDS, MAX_NAME_LENGTH, PRESETS, type PresetId, type SetupConfig } from '../engine/types';
+import { BLUE_MAX, COLORED_KINDS, MAX_NAME_LENGTH, MAX_PLAYERS, MIN_PLAYERS, PRESETS, type PresetId, type SetupConfig } from '../engine/types';
 import { clear, h } from './dom';
 import { customSetupError, setupSummary } from './rules';
 
@@ -10,14 +10,18 @@ export interface LobbyOptions {
   joinCode?: string | null;
   preset?: PresetChoice;
   custom?: SetupConfig;
+  /** Table size 2..5 (default 2). */
+  players?: number;
 }
 
 export interface LobbyHandlers {
-  playAI(setup: SetupConfig, name: string): void;
-  hostTable(setup: SetupConfig, name: string): void;
+  playAI(setup: SetupConfig, name: string, players: number): void;
+  hostTable(setup: SetupConfig, name: string, players: number): void;
   joinTable(code: string, name: string): void;
   /** Called whenever the preset/custom choice changes (for persistence). */
   setupChanged?(preset: PresetChoice, custom: SetupConfig): void;
+  /** Called when the player count changes (for persistence). */
+  playersChanged?(players: number): void;
 }
 
 export interface LobbyController {
@@ -141,6 +145,27 @@ export function renderLobby(root: HTMLElement, opts: LobbyOptions, handlers: Lob
   const errorEl = h('p', { class: 'form-error', role: 'alert', testid: 'lobby-error' });
   const statusEl = h('p', { class: 'muted', role: 'status', 'aria-live': 'polite', testid: 'lobby-status' });
   const playAI = h('button', { type: 'button', class: 'btn btn-primary', testid: 'play-ai', text: 'Play with AI teammate' });
+  let players = Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, Math.round(opts.players ?? MIN_PLAYERS)));
+  const playerButtons = new Map<number, HTMLButtonElement>();
+  const playersGroup = h('div', { class: 'player-count', role: 'radiogroup', 'aria-labelledby': 'players-title' });
+  for (let n = MIN_PLAYERS; n <= MAX_PLAYERS; n++) {
+    const b = h('button', {
+      type: 'button',
+      role: 'radio',
+      class: 'count-pick',
+      testid: `players-${n}`,
+      'aria-label': `${n} players`,
+      onclick: () => {
+        players = n;
+        refresh();
+        handlers.playersChanged?.(n);
+      },
+      text: n,
+    });
+    playerButtons.set(n, b);
+    playersGroup.appendChild(b);
+  }
+  const playersHint = h('span', { class: 'muted hint', testid: 'players-hint' });
   const hostBtn = h('button', { type: 'button', class: 'btn', testid: 'host-online', text: 'Host online table' });
   const codeInput = h('input', {
     id: 'join-code-input',
@@ -172,6 +197,15 @@ export function renderLobby(root: HTMLElement, opts: LobbyOptions, handlers: Lob
     const err = choice === 'custom' ? customSetupError(custom) : null;
     customError.textContent = err ?? '';
     customSummary.textContent = err ? '' : setupSummary(custom);
+    for (const [n, b] of playerButtons) {
+      const on = n === players;
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+      b.classList.toggle('is-on', on);
+      b.tabIndex = on ? 0 : -1;
+    }
+    playAI.textContent = players > 2 ? 'Play with AI teammates' : 'Play with AI teammate';
+    playersHint.textContent =
+      players === 2 ? 'You and one teammate, 2 stands each.' : players === 3 ? 'The captain gets 2 stands, the others 1.' : 'One stand each.';
     playAI.disabled = busy || !!err;
     hostBtn.disabled = busy || !!err;
     joinBtn.disabled = busy;
@@ -205,8 +239,8 @@ export function renderLobby(root: HTMLElement, opts: LobbyOptions, handlers: Lob
     handlers.setupChanged?.(choice, cloneSetup(custom));
     fn(setup, name());
   };
-  playAI.addEventListener('click', withSetup((s, n) => handlers.playAI(s, n)));
-  hostBtn.addEventListener('click', withSetup((s, n) => handlers.hostTable(s, n)));
+  playAI.addEventListener('click', withSetup((s, n) => handlers.playAI(s, n, players)));
+  hostBtn.addEventListener('click', withSetup((s, n) => handlers.hostTable(s, n, players)));
 
   const joinForm = h(
     'form',
@@ -239,7 +273,7 @@ export function renderLobby(root: HTMLElement, opts: LobbyOptions, handlers: Lob
         { class: 'lobby-head' },
         h('div', { class: 'logo', 'aria-hidden': 'true' }, h('span', { class: 'logo-wire w-blue' }), h('span', { class: 'logo-wire w-yellow' }), h('span', { class: 'logo-wire w-red' })),
         h('h1', { text: 'Short Fuse' }),
-        h('p', { class: 'tagline', text: 'A cooperative wire-cutting puzzle for two. Cut every wire before the detonator runs out, and never touch a red one.' }),
+        h('p', { class: 'tagline', text: 'A cooperative wire-cutting puzzle for 2–5 players. Cut every wire before the detonator runs out, and never touch a red one.' }),
       ),
       opts.joinCode
         ? h('p', { class: 'panel invite', role: 'status', testid: 'invite' }, 'You were invited to table ', h('strong', { text: opts.joinCode }), '. Enter your name and press Join.')
@@ -249,7 +283,7 @@ export function renderLobby(root: HTMLElement, opts: LobbyOptions, handlers: Lob
         { class: 'field name-field' },
         h('label', { for: 'name-input', text: 'Your name' }),
         nameInput,
-        h('span', { id: 'name-hint', class: 'muted hint', text: `Shown to your teammate. Up to ${MAX_NAME_LENGTH} characters.` }),
+        h('span', { id: 'name-hint', class: 'muted hint', text: `Shown to your teammates. Up to ${MAX_NAME_LENGTH} characters.` }),
       ),
       h(
         'section',
@@ -262,6 +296,7 @@ export function renderLobby(root: HTMLElement, opts: LobbyOptions, handlers: Lob
         'section',
         { class: 'lobby-section', 'aria-labelledby': 'play-title' },
         h('h2', { id: 'play-title', text: 'Play' }),
+        h('div', { class: 'players-field' }, h('span', { id: 'players-title', class: 'field-label', text: 'Players at the table' }), playersGroup, playersHint),
         h('div', { class: 'btn-row' }, playAI, hostBtn),
         h('div', { class: 'or muted', text: 'or join a friend’s table' }),
         joinForm,
@@ -300,10 +335,10 @@ function renderHowTo(): HTMLElement {
     h(
       'ul',
       {},
-      li('Your stands:', 'you see your own wires (sorted low to high) and every cut wire, but not your teammate’s hidden wires.'),
-      li('Setup:', 'each of you points an info token at one of your own blue wires so your teammate learns its value.'),
+      li('Your stands:', 'you see your own wires (sorted low to high) and every cut wire, but not your teammates’ hidden wires. With 2 players everyone has 2 stands; with 3 the captain has 2 and the others 1; with 4–5, one each.'),
+      li('Setup:', 'everyone points an info token at one of their own blue wires so the team learns its value.'),
       li('Dual cut:', 'point at a teammate’s hidden wire and name a value you hold. Right: both wires are cut. Wrong: the detonator ticks and an info token shows the true value.'),
-      li('Dual Scanner:', 'once per game, point at two of your teammate’s wires at once.'),
+      li('Dual Scanner:', 'once per game, point at two wires of one teammate at once.'),
       li('Solo cut:', 'when every remaining wire of a value is in your own hand (2 or 4), cut them all.'),
       li('Red wires:', 'if a teammate points at one, the bomb explodes. When only reds are left in your hand, reveal them.'),
       li('Yellow wires:', 'all play as “yellow” and can be cut like a value.'),

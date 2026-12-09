@@ -1,4 +1,4 @@
-import { PRESETS, type GameSession, type PlayerView, type SessionStatus, type SetupConfig, type TableSeat, type TransportKind } from '../engine/types';
+import { MAX_PLAYERS, MIN_PLAYERS, PRESETS, SESSION_PLAYERS, type GameSession, type PlayerView, type SessionStatus, type SetupConfig, type TableSeat, type TransportKind } from '../engine/types';
 import { captureFocus, clear, h, restoreFocus } from './dom';
 import { isHostSession, mountGame, type GameController } from './game';
 import { DEFAULT_CUSTOM, renderLobby, type LobbyController, type PresetChoice } from './lobby';
@@ -7,8 +7,8 @@ import { renderWaitingRoom } from './waiting';
 
 /** The session factory functions from src/net/session.ts (injected for testability). */
 export interface SessionApi {
-  startVsAI(opts: { setup: SetupConfig; seed?: number; name?: string; aiDelayMs?: number }): GameSession;
-  hostOnline(opts: { name: string; setup: SetupConfig; seed?: number; kind: TransportKind; code?: string }): Promise<{ code: string; session: GameSession }>;
+  startVsAI(opts: { setup: SetupConfig; players?: number; seed?: number; name?: string; aiDelayMs?: number }): GameSession;
+  hostOnline(opts: { name: string; setup: SetupConfig; players?: number; seed?: number; kind: TransportKind; code?: string }): Promise<{ code: string; session: GameSession }>;
   joinOnline(opts: { code: string; name: string; kind: TransportKind }): Promise<GameSession>;
 }
 
@@ -29,6 +29,7 @@ export interface App {
 
 const NAME_KEY = 'short-fuse-name';
 const SETUP_KEY = 'short-fuse-setup';
+const PLAYERS_KEY = 'short-fuse-players';
 
 export function shareLink(base: string, code: string, kind: TransportKind): string {
   return `${base}?join=${encodeURIComponent(code)}${kind === 'broadcast' ? '&net=broadcast' : ''}`;
@@ -58,6 +59,8 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
   };
 
   let playerName = read(NAME_KEY) ?? '';
+  const savedPlayers = Number(read(PLAYERS_KEY));
+  let players = Number.isInteger(savedPlayers) && savedPlayers >= MIN_PLAYERS && savedPlayers <= MAX_PLAYERS ? savedPlayers : SESSION_PLAYERS;
   let preset: PresetChoice = 'standard';
   let custom: SetupConfig = DEFAULT_CUSTOM;
   try {
@@ -83,16 +86,19 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
     root.dataset.screen = 'lobby';
     lobby = renderLobby(
       root,
-      { defaultName: playerName, joinCode, preset, custom },
+      { defaultName: playerName, joinCode, preset, custom, players },
       {
-        playAI: (setup, name) => {
+        playAI: (setup, name, n) => {
           saveName(name);
-          startAI(setup);
+          savePlayers(n);
+          startAI(setup, n);
         },
-        hostTable: (setup, name) => {
+        hostTable: (setup, name, n) => {
           saveName(name);
-          void host(setup);
+          savePlayers(n);
+          void host(setup, n);
         },
+        playersChanged: (n) => savePlayers(n),
         joinTable: (code, name) => {
           saveName(name);
           void join(code);
@@ -105,6 +111,11 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
       },
     );
     joinCode = null;
+  }
+
+  function savePlayers(n: number) {
+    players = n;
+    write(PLAYERS_KEY, String(n));
   }
 
   function saveName(name: string) {
@@ -122,6 +133,19 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
     let error: string | null = null;
     let starting = false;
     let armed = false;
+    let size = s.tableSize ?? SESSION_PLAYERS;
+    /** Run a host-only table change and surface its error. */
+    const change = (fn: (() => { ok: true } | { ok: false; error: string }) | undefined) => {
+      if (!fn) return;
+      error = null;
+      try {
+        const res = fn();
+        if (!res.ok) error = res.error;
+      } catch (err) {
+        error = message(err);
+      }
+      update();
+    };
 
     const update = () => {
       if (!armed || game || session !== s) return;
@@ -152,6 +176,7 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
           code,
           link: shareLink(config.shareBase, code, config.kind),
           seats,
+          size,
           myId: s.me,
           isHost: isHostSession(s, seats, s.me),
           status,
@@ -176,6 +201,8 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
             update();
           },
           leave: () => showLobby(),
+          setSize: (n) => change(s.setTableSize && (() => s.setTableSize!(n))),
+          setSeatAI: (id, ai) => change(s.setSeatAI && (() => s.setSeatAI!(id, ai))),
         },
       );
       restoreFocus(root, focus);
@@ -195,29 +222,37 @@ export function createApp(root: HTMLElement, api: SessionApi, config: AppConfig)
         update();
       }),
     ];
+    if (s.onTableSize) {
+      unsubs.push(
+        s.onTableSize((n) => {
+          size = n;
+          update();
+        }),
+      );
+    }
     stopWatch = () => unsubs.forEach((u) => u());
     armed = true;
     update();
   }
 
-  function startAI(setup: SetupConfig) {
+  function startAI(setup: SetupConfig, n: number) {
     teardown();
     try {
-      enterSession(api.startVsAI({ setup, seed: config.seed, name: playerName }), null);
+      enterSession(api.startVsAI({ setup, players: n, seed: config.seed, name: playerName }), null);
     } catch (err) {
       showLobby();
       lobby?.setError(`Could not start the game: ${message(err)}`);
     }
   }
 
-  async function host(setup: SetupConfig) {
+  async function host(setup: SetupConfig, n: number) {
     if (lobby) teardown();
     else showLobby();
     const my = epoch;
     lobby?.setBusy(true);
     lobby?.setStatus('Opening a table…');
     try {
-      const res = await api.hostOnline({ name: playerName, setup, seed: config.seed, kind: config.kind });
+      const res = await api.hostOnline({ name: playerName, setup, players: n, seed: config.seed, kind: config.kind });
       if (my !== epoch) {
         res.session.dispose();
         return;

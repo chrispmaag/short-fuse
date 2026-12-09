@@ -2,9 +2,9 @@
 
 **▶ Play now: https://chrispmaag.github.io/short-fuse/**
 
-Short Fuse is a cooperative deduction game played in the browser. You and a teammate are a bomb-disposal crew. Each of you holds stands of wires sorted from low to high: you can see your own, but not your partner's. Cut every wire as a team, in matching pairs, without ever cutting a red one. Each wrong guess advances the detonator, and in a two-player game the second wrong guess sets it off.
+Short Fuse is a cooperative deduction game for 2–5 players, played in the browser. The team is a bomb-disposal crew. Each player holds stands of wires sorted from low to high: you can see your own, but not your teammates'. With 2 players everyone has 2 stands; with 3, the captain has 2 and the others 1; with 4–5, one each. Cut every wire as a team, in matching pairs, without ever cutting a red one. Each wrong guess advances the detonator, and the team loses on mistake number N, where N is the number of players.
 
-You can play with an AI teammate, or online with a friend. To play with a friend, open the link above, enter your name, choose a difficulty and click **Host online table**. Send your friend the link it shows, then click **Start** once they've joined. The full rules are in [docs/RULES.md](docs/RULES.md).
+You can play with AI teammates, or online with friends. Pick the number of players, enter your name, choose a difficulty and click **Host online table**. Send your friends the link it shows; fill any empty seats with **Add AI** if you like, then click **Start** once every seat is filled. The full rules are in [docs/RULES.md](docs/RULES.md).
 
 ## Development
 ```bash

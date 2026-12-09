@@ -36,7 +36,7 @@ describe('lobby', () => {
     expect(q(root, 'preset-hard')!.getAttribute('aria-checked')).toBe('true');
     expect(q(root, 'preset-standard')!.getAttribute('aria-checked')).toBe('false');
     click(root, 'play-ai');
-    expect(hs.playAI).toHaveBeenCalledWith(PRESETS.find((p) => p.id === 'hard')!.setup, 'Ada Lovelace');
+    expect(hs.playAI).toHaveBeenCalledWith(PRESETS.find((p) => p.id === 'hard')!.setup, 'Ada Lovelace', 2);
     expect(hs.setupChanged).toHaveBeenCalledWith('hard', expect.anything());
   });
 
@@ -44,7 +44,7 @@ describe('lobby', () => {
     const hs = handlers();
     renderLobby(root, { preset: 'training' }, hs);
     click(root, 'host-online');
-    expect(hs.hostTable).toHaveBeenCalledWith(PRESETS[0].setup, '');
+    expect(hs.hostTable).toHaveBeenCalledWith(PRESETS[0].setup, '', 2);
   });
 
   it('custom panel validates inline and blocks play while invalid', () => {
@@ -71,7 +71,7 @@ describe('lobby', () => {
     expect((q(root, 'play-ai') as HTMLButtonElement).disabled).toBe(false);
 
     click(root, 'play-ai');
-    expect(hs.playAI).toHaveBeenCalledWith({ blueMax: 8, red: { inPlay: 5, drawn: 5 }, yellow: { inPlay: 2, drawn: 4 }, equipment: true }, '');
+    expect(hs.playAI).toHaveBeenCalledWith({ blueMax: 8, red: { inPlay: 5, drawn: 5 }, yellow: { inPlay: 2, drawn: 4 }, equipment: true }, '', 2);
   });
 
   it('custom equipment checkbox is on by default and can be turned off', () => {
@@ -85,6 +85,32 @@ describe('lobby', () => {
     expect(q(root, 'custom-summary')!.textContent).not.toContain('equipment');
     click(root, 'host-online');
     expect(hs.hostTable.mock.calls[0][0].equipment).toBe(false);
+  });
+
+  it('player count: 2 by default, 2..5 selectable, passed to both factories', () => {
+    const hs = handlers();
+    const playersChanged = vi.fn();
+    renderLobby(root, {}, { ...hs, playersChanged });
+    expect(q(root, 'players-2')!.getAttribute('aria-checked')).toBe('true');
+    expect(q(root, 'play-ai')!.textContent).toBe('Play with AI teammate');
+    for (const n of [3, 4, 5]) expect(q(root, `players-${n}`)).not.toBeNull();
+    click(root, 'players-4');
+    expect(playersChanged).toHaveBeenCalledWith(4);
+    expect(q(root, 'players-4')!.getAttribute('aria-checked')).toBe('true');
+    expect(q(root, 'players-2')!.getAttribute('aria-checked')).toBe('false');
+    expect(q(root, 'play-ai')!.textContent).toBe('Play with AI teammates');
+    expect(q(root, 'players-hint')!.textContent).toBe('One stand each.');
+    click(root, 'play-ai');
+    expect(hs.playAI.mock.calls[0][2]).toBe(4);
+    click(root, 'players-3');
+    expect(q(root, 'players-hint')!.textContent).toContain('captain gets 2 stands');
+    click(root, 'host-online');
+    expect(hs.hostTable.mock.calls[0][2]).toBe(3);
+  });
+
+  it('starts from a remembered player count', () => {
+    renderLobby(root, { players: 5 }, handlers());
+    expect(q(root, 'players-5')!.getAttribute('aria-checked')).toBe('true');
   });
 
   it('switching back to a preset re-enables the buttons', () => {
